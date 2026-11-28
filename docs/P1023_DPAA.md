@@ -5,26 +5,51 @@ of Independent Mode. It has been RAM-booted and tested on an
 AIR-CAP3702I-E-K9. Other models, including the 3602I, have not been verified.
 The existing IM backend remains the default for the current SDK/repack tools.
 
+## Review corrections
+
+The TX producer now lives in this module: it reads the P1023 CI consumer
+index and returns busy before overwriting a full seven-slot EQCR. It does
+not call `qman_enqueue()`. Both CPU EQCRs must be exclusive to this module;
+do not combine it with other enqueue producers. Existing Linux QMan/BMan
+sources and patches remain unchanged. Linux still manages FQs, RX and BMan.
+
+SKB gathering and software checksums run outside the TX spinlock. The
+netdev does not advertise shared-SKB support. RX command attributes include
+SYNC. `ethtool -S` exposes separate hardware discard, depletion, CRC and
+alignment counters; zero software drops alone do not establish losslessness.
+
+The newer sources pass compilation/modpost against Linux 5.15.167. Runtime
+validation uses a complete Linux 5.15.132 image, not mixed-version modules.
+Older hardware-SG benchmark results below describe the previous candidate.
+Both CPU clock properties now describe the measured 480 MHz on the lab
+3702I; no PLL programming is performed. Measurement: each core, under full
+load, counted about 2.402 billion cycles in five seconds.
+
 ## Data path
 
-- RX uses 512 BMan buffers backed by DMA-mapped page-pool pages. A received
+- RX uses 1024 BMan buffers backed by DMA-mapped page-pool pages. A received
   page becomes an SKB; a replacement goes to BMan before the SKB reaches the
   stack. Pages are recycled only after the stack releases them.
-- TX maps the SKB head and fragments directly. A 16-entry scatter/gather
-  table replaces the packet copy. The SKB and DMA mappings remain alive
-  until QMan confirms transmission or rejects the enqueue.
+- TX uses contiguous frame descriptors on 256 preallocated DMA buffers.
+  `skb_copy_bits()` gathers fragmented SKBs in software; the hardware never
+  receives an SG table (P1023 FMAN_A005). As in Linux's `ep93xx_eth`, the
+  `NETIF_F_SG` flag describes accepted SKB layout, not hardware SG use.
+  The source SKB is released after enqueue, the buffer reused after completion.
+  No per-packet DMA mapping or SKB reallocation is needed.
 - Portal interrupts schedule NAPI. RX runs on CPU 0 and TX confirmations
   on the last affine portal (CPU 1 on the tested board). BQL and the normal
   netdev stop/wake contract handle queue pressure. There is no TX polling
   timer or enqueue retry loop.
 - The hardware parser supplies RX checksum status and IPv4/IPv6 TCP/UDP
-  TX checksums. Encapsulated packets support SG; their checksums remain in
+  TX checksums. VLAN/tunnel TX offloads are not advertised; their checksums remain in
   software. MTU is limited to 1500. TSO is not advertised.
 
 `cisco_dpaa_bus` establishes the portal LAW and QMan initiator BAR before
 publishing the controllers and portals. It preserves ROMMON's existing
 window when suitable. `p1023_dpaa_hw.h` contains the board's FMan, parser
-and dTSEC setup; it reuses the existing microcode header.
+and dTSEC setup. Probe reads SVR, selects R1_0 (160.0.10) or R1_1
+(160.0.18), resets FMan with the MDIO bus mutex held and verifies the complete
+IRAM upload before enabling it. Unknown revisions are rejected.
 
 Three kernel **driver** patches are required:
 
@@ -100,8 +125,9 @@ The board must have 512 MiB RAM. They do not change flash partitions.
 
 Power-cycle into ROMMON, then TFTP/RAM-boot the candidate. A warm IOS handoff
 with existing QMan/BMan RAM addresses is rejected to avoid DMA into memory
-now owned by Linux. A software kernel reboot is not a substitute for this
-power cycle. No flash update is needed to test the driver.
+now owned by Linux. An existing IOS-configured DMA state still requires a hardware reset.
+The board DT enables GUTS RSTCR for Linux reboot; the SMP shim consumes the
+ROMMON RAM-boot marker to prevent replaying a stale RAM entry after reboot. No flash update is needed to test the driver.
 
 The driver preserves a valid ROMMON MAC. If it is absent, Linux assigns a
 random address; set the EEPROM MAC from userspace before bringing the
@@ -112,38 +138,50 @@ interface up. The driver does not contain a hardcoded device identity.
 The board modules remain loaded until reboot. Unloading/unbinding and CPU
 hotplug are not supported. Interface down/up preserves queues and DMA
 buffers, stops the ports, and allows outstanding TX confirmations to drain.
-A DMA/queue fault is logged and detaches the interface; recovery requires
-rebooting, rather than silently recycling hardware-owned buffers.
+A fatal DMA/queue fault disables the MAC, logs the state and schedules a
+controlled reboot (not earlier than 60 seconds uptime). Hardware-owned
+buffers with uncertain ownership are retained until reset. Hardware-watchdog
+board wiring has not been verified.
 
 `ip -s link show eth0` reports traffic/errors. `/proc/p1023_fman_regs` exposes
-the port state, FQ occupancy, QMan/BMan error registers, TX pending/SG counts
+the port state, FQ occupancy, QMan/BMan error registers, TX pending/ring-full counts and the verified microcode revision
 and per-CPU NAPI/RX-checksum counters.
 
 ## Hardware validation and iperf3
 
-Measurements below were taken on 2026-11-28 with the final driver on a
-separate RAM-booted validation image: Linux 5.15.132, OpenWrt GCC 12.3.0,
-two 800 MHz e500v2 cores, 512 MiB RAM. AP management and radio services were
-running, with no WLAN client traffic during these Ethernet runs. These are
-not measurements of a newly packaged image from this branch.
+The corrected contiguous-TX driver was tested on 2026-11-28 in a complete
+RAM-booted Linux 5.15.132 image, built with OpenWrt GCC 12.3.0, on an
+AIR-CAP3702I-E-K9 with two e500v2 cores measured at 480 MHz and 512 MiB RAM.
+Probe reported SVR `80fc0011` and verified microcode `160.0.18`.
+Management and both radio services were running; there was no WLAN client
+traffic during these Ethernet tests. The installed flash image was unchanged.
 
-The peer was an iperf3 3.12 server in a VM, connected through a USB Ethernet
-adapter passed through at 5000 Mb/s, negotiating 1000 Mb/s full duplex.
-The AP ran iperf3 3.17.1. One TCP stream, MTU 1500, 20 measured seconds
-after three omitted warmup seconds, three runs per direction; no `-Z`.
-Rates are the receiver's reported decimal Mbit/s.
+The peer was iperf3 3.12 in a VM, through a USB Ethernet adapter passed
+through at 5000 Mb/s, negotiating 1000 Mb/s full duplex. The AP ran iperf3
+3.17.1. MTU 1500, 20 measured seconds after three omitted warmup seconds,
+three runs per case, no `-Z`. Rates are receiver-reported decimal Mbit/s.
 
-| Direction at AP | Run 1 | Run 2 | Run 3 | Median | Median AP CPU busy |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| TX | 607.9 | 642.9 | 570.8 | **607.9** | 64.4% |
-| RX | 803.6 | 778.0 | 818.9 | **803.6** | 89.9% |
+| Streams | Direction at AP | Run 1 | Run 2 | Run 3 | Median | Median AP CPU busy |
+| ---: | --- | ---: | ---: | ---: | ---: | ---: |
+| 1 | TX | 442.3 | 440.9 | 442.5 | **442.3** | 60.6% |
+| 1 | RX | 855.4 | 803.6 | 830.3 | **830.3** | 93.1% |
+| 4 | TX | 460.7 | 472.5 | 479.4 | **472.5** | 74.2% |
+| 4 | RX | 750.2 | 730.7 | 727.8 | **730.7** | 96.1% |
 
-[Per-run results and CPU figures](P1023_DPAA_BENCHMARK.json) include TCP
-retransmits. TX retransmits varied from 25 to 3133; the setup does not
-establish a line-rate ceiling or a controlled before/after comparison.
+[Per-run results, commands, retransmits and CPU counters](P1023_DPAA_REVIEW_BENCHMARK.json).
 CPU busy is the whole AP's `/proc/stat` delta over both cores, including
 warmup and sampling overhead, excluding idle/iowait. Thus 50% is one full
-core. It is not iperf's own process CPU usage.
+core; this is not iperf's own CPU usage. RX out-of-buffer discards occurred
+under four-stream load. Separate hardware counters expose these even when
+netdev software errors/drops remain zero. These results do not establish
+a lossless line-rate ceiling.
+
+The full validation session, including separate encapsulation runs, processed
+about 27.2 million RX and 16.5 million TX packets. FQs were empty at the end,
+with no pending TX, no driver fault and zero QMan/BMan, CRC, alignment and
+MAC-drop counters. BMI reported 8852 out-of-buffer discards. A ten-second
+idle sample used 2.50% whole-device CPU, with seven RX NAPI polls/seven frames
+and seven confirmation polls/eight frames over the entire interval.
 
 Equivalent commands on the AP, with an iperf3 server at `SERVER`:
 
@@ -152,13 +190,18 @@ iperf3 -c SERVER -J -t 20 -O 3 -P 1
 iperf3 -c SERVER -J -t 20 -O 3 -P 1 -R
 ```
 
-Across the final validation session, including separate tunnel tests,
-the interface processed 10,598,867 RX and 7,510,876 TX packets with zero
-netdev errors/drops; QMan/BMan error registers remained zero. This does
-not mean there were no TCP retransmissions. A ten-second idle sample
-showed 2.56% whole-AP CPU busy, with 17 RX-portal and 23 confirmation-portal
-NAPI polls. DHCP, SSH, checksum handling, interface down/up and a 16 MiB
-byte-identical file round trip were also checked.
+Repeat with `-P 4` for the four-stream cases. The earlier hardware-SG
+candidate reached 607.9 Mbit/s TX / 803.6 Mbit/s RX with one stream;
+[its historical results](P1023_DPAA_BENCHMARK.json) are retained separately.
+That candidate did not avoid the P1023 hardware-SG erratum.
+
+IPv4/IPv6 TCP and UDP, interface down/up and an 8 MiB byte-identical file
+round trip passed. Ten valid and ten intentionally invalid UDP checksums
+per IP version were distinguished correctly. A temporary lab-only module
+invoked `ndo_tx_timeout`: the driver logged the fault and restarted the
+board without a power cycle. The lab then supplied this same RAM image
+again. This proves the software restart path, not a flash boot of this
+candidate or physical hardware-watchdog wiring.
 
 ## References
 

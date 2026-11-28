@@ -90,77 +90,44 @@ static void p1023_configure_dtsec_speed(struct p1023_priv *priv,
 static int p1023_upload_ucode(struct p1023_priv *priv)
 {
 	void __iomem *iram = priv->fman + FM_IRAM_OFF;
-	u32 pad_words, last_off;
-	int i;
+	const u32 *ucode;
+	u32 words, value;
+	int i, ret;
 
-	if (ioread32be(iram + IRAM_READY_REG) & IRAM_READY_BIT) {
-		pr_info(DRV_NAME ": FMan IRAM microcode already active (0x%08x)\n",
-			ioread32be(iram + IRAM_READY_REG));
-		return 0;
+	switch (priv->svr & 0xffff) {
+	case 0x10:
+		ucode = p1023_fman_ucode;
+		words = ARRAY_SIZE(p1023_fman_ucode);
+		break;
+	case 0x11:
+		ucode = p1023_fman_ucode_r1_1;
+		words = ARRAY_SIZE(p1023_fman_ucode_r1_1);
+		break;
+	default:
+		return dev_err_probe(priv->dev, -ENODEV, "unsupported SVR %08x\n", priv->svr);
 	}
-
-	/* 1. Enable auto-increment from 0 and fill all 32 KiB IRAM with 0xffffffff */
 	iowrite32be(IRAM_IADD_AIE, iram + IRAM_IADD);
-	for (i = 0; i < 1000; i++) {
-		if (ioread32be(iram + IRAM_IADD) == IRAM_IADD_AIE)
-			break;
-		udelay(1);
-	}
-	if (i == 1000)
-		return -ETIMEDOUT;
+	ret = read_poll_timeout(ioread32be, value, value == IRAM_IADD_AIE,
+				1, 1000, false, iram + IRAM_IADD);
+	if (ret)
+		return ret;
 	for (i = 0; i < FM_IRAM_SIZE_WORDS; i++)
-		iowrite32be(0xffffffffU, iram + IRAM_IDATA);
-
-	iowrite32be((FM_IRAM_SIZE_WORDS - 1) * 4, iram + IRAM_IADD);
-	mb(); /* Finish register writes before the following read or enable. */
-	for (i = 0; i < 1000; i++) {
-		if (ioread32be(iram + IRAM_IDATA) == 0xffffffffU)
-			break;
-		udelay(1);
-	}
-
-	if (i == 1000)
-		return -ETIMEDOUT;
-
-	/* 2. Enable auto-increment from 0 and write FMan v2 microcode */
+		iowrite32be(i < words ? ucode[i] : 0xffffffff, iram + IRAM_IDATA);
+	/* Verify the complete image while FMan is stopped. */
 	iowrite32be(IRAM_IADD_AIE, iram + IRAM_IADD);
-	for (i = 0; i < 1000; i++) {
-		if (ioread32be(iram + IRAM_IADD) == IRAM_IADD_AIE)
-			break;
-		udelay(1);
+	ret = read_poll_timeout(ioread32be, value, value == IRAM_IADD_AIE,
+				1, 1000, false, iram + IRAM_IADD);
+	if (ret)
+		return ret;
+	for (i = 0; i < words; i++) {
+		if (ioread32be(iram + IRAM_IDATA) != ucode[i])
+			return dev_err_probe(priv->dev, -EIO, "IRAM mismatch at %x\n", i * 4);
 	}
-
-	if (i == 1000)
-		return -ETIMEDOUT;
-
-	for (i = 0; i < P1023_FMAN_UCODE_WORDS; i++)
-		iowrite32be(p1023_fman_ucode[i], iram + IRAM_IDATA);
-
-	pad_words = (4U - (P1023_FMAN_UCODE_WORDS & 3U)) & 3U;
-	for (i = 0; i < pad_words; i++)
-		iowrite32be(0xffffffffU, iram + IRAM_IDATA);
-
-	/* 3. Verify last microcode word landed in IRAM */
-	last_off = (P1023_FMAN_UCODE_WORDS - 1) * 4;
-	iowrite32be(last_off, iram + IRAM_IADD);
-	mb(); /* Finish register writes before the following read or enable. */
-	for (i = 0; i < 1000; i++) {
-		if (ioread32be(iram + IRAM_IDATA) ==
-		    p1023_fman_ucode[P1023_FMAN_UCODE_WORDS - 1])
-			break;
-		udelay(1);
-	}
-	if (i == 1000) {
-		pr_err(DRV_NAME ": IRAM microcode verification timeout at 0x%x\n",
-		       last_off);
-		return -ETIMEDOUT;
-	}
-
-	/* 4. Point IADD to 0x0 and assert IRAM_READY */
-	iowrite32be(0x00000000U, iram + IRAM_IADD);
+	priv->ucode_version = ucode[1];
+	iowrite32be(0, iram + IRAM_IADD);
 	iowrite32be(IRAM_READY_BIT, iram + IRAM_READY_REG);
-	mb(); /* Finish register writes before the following read or enable. */
-	udelay(500);
+	dev_info(priv->dev, "SVR %08x: verified FMan microcode %u.%u.%u\n",
+		 priv->svr, ucode[1] >> 16, (ucode[1] >> 8) & 255, ucode[1] & 255);
 	return 0;
 }
 
@@ -173,7 +140,6 @@ static int p1023_fman_hw_init(struct p1023_priv *priv, const u8 *mac)
 	void __iomem *mdio0 = priv->fman + FM_MDIO0_OFF;
 	u32 val, miimcfg;
 	int i, ret;
-	bool is_active;
 
 	/* Stop dTSEC0 RX/TX if active */
 	val = ioread32be(priv->dtsec0 + DTSEC_MACCFG1);
@@ -185,39 +151,20 @@ static int p1023_fman_hw_init(struct p1023_priv *priv, const u8 *mac)
 	if (!miimcfg || (miimcfg & 0x80000000U))
 		miimcfg = 0x00000007U;
 
-	is_active = (ioread32be(priv->fman + FM_IRAM_OFF + IRAM_READY_REG) & IRAM_READY_BIT) != 0;
-	if (!is_active) {
-		/* 1. FMan Soft Reset (fm_rstc = 0x80000000) */
-		iowrite32be(0x80000000U, fpm + 0xcc);
-		mb(); /* Finish register writes before the following read or enable. */
-		for (i = 0; i < 20000; i++) {
-			if (!(ioread32be(fpm + 0xcc) & 0x80000000U))
-				break;
-			udelay(1);
-		}
-		if (i == 20000) {
-			pr_err(DRV_NAME ": FMan soft reset timeout (fm_rstc=0x%08x)\n",
-			       ioread32be(fpm + 0xcc));
-			return -ETIMEDOUT;
-		}
-		udelay(200);
-
-		/* Restore MDIO0 clock config & move internal TBI PHY away from addr 0 */
-		iowrite32be(miimcfg, mdio0 + 0x00);
-		iowrite32be(0x0000001fU, priv->dtsec0 + DTSEC_TBIPA);
-
-		/* 2. Zero all 64 KiB MURAM BEFORE microcode upload */
-		for (i = 0; i < FM_MURAM_SIZE; i += 4)
-			iowrite32be(0, priv->muram + i);
-		wmb(); /* Finish clearing MURAM before publishing the microcode. */
-
-		/* 3. Upload FMan RISC Microcode to IRAM */
-		ret = p1023_upload_ucode(priv);
-		if (ret)
-			return ret;
-	} else {
-		pr_info(DRV_NAME ": Preserving ROMMON FMan & microcode state\n");
-	}
+	/* MDIO bus mutex is held by the caller across this reset. */
+	iowrite32be(0x80000000U, fpm + 0xcc);
+	ret = read_poll_timeout(ioread32be, val, !(val & 0x80000000U),
+				1, 20000, false, fpm + 0xcc);
+	if (ret)
+		return ret;
+	udelay(200);
+	iowrite32be(miimcfg, mdio0 + 0x00);
+	iowrite32be(0x1f, priv->dtsec0 + DTSEC_TBIPA);
+	iowrite32be(0, priv->fman + FM_IRAM_OFF + IRAM_READY_REG);
+	memset_io(priv->muram, 0, FM_MURAM_SIZE);
+	ret = p1023_upload_ucode(priv);
+	if (ret)
+		return ret;
 
 	/* 4. FMan DMA Init */
 	val = ioread32be(dma + 0x00);
@@ -300,7 +247,7 @@ static int p1023_fman_hw_init(struct p1023_priv *priv, const u8 *mac)
 
 	for (i = 0; i < 8; i++) {
 		iowrite32be(0x00000000U, priv->dtsec0 + DTSEC_IADDR0 + i * 4);
-		iowrite32be(0xffffffffU, priv->dtsec0 + DTSEC_GADDR0 + i * 4);
+		iowrite32be(0x00000000U, priv->dtsec0 + DTSEC_GADDR0 + i * 4);
 	}
 
 	/* Clear RMON carry registers */

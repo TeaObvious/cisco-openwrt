@@ -62,6 +62,8 @@ static int cisco_dpaa_bus_probe(struct platform_device *pdev)
 	iowrite32be(PORTAL_LAW, laws + free_slot * 0x20 + 8);
 	if (ioread32be(laws + free_slot * 0x20 + 8) != PORTAL_LAW)
 		return -EIO;
+	mb();
+	isync();
 	dev_info(dev, "LAW%d: DPAA portals at 0x%08x\n", free_slot, start);
 
 populate:

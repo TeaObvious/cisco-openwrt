@@ -33,6 +33,15 @@ _start:
 	mtspr	1009, 21
 	isync
 
+	/* ROMMON's TFTP handoff survives a warm reset. Consume its marker now,
+	 * so the next reboot loads BOOT from flash instead of stale RAM. */
+	lis	21, 0xff40
+	li	0, 0
+	stw	0, 0(21)
+	dcbf	0, 21
+	msync
+	isync
+
 	/* 0. L2 cache: ROMMON leaves it off for a non-IOS payload. Same sequence as U-Boot:
 	 *    L2CTL = L2E | L2I (enable + flash invalidate), only if it is not on already. */
 	lis	21, 0xe002

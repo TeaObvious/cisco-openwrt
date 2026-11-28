@@ -4,7 +4,7 @@
  * Platform: Cisco AP3G2 ("Montserrat" Board)
  *
  * Hardware Components:
- *   - SoC: Freescale (NXP) QorIQ P1020 (Dual-core PowerPC e500v2 @ 800MHz)
+ *   - SoC: Cisco SC1023 (NXP P1023), dual-core e500v2; measured 480 MHz under Linux
  *   - RAM: 512 MiB DDR3 (0x00000000 to 0x20000000)
  *   - Flash: 40/64 MiB NOR Flash on eLBC (Spansion MirrorBit)
  *   - Ethernet: Freescale eTSEC / dTSEC with Marvell 88E1111 PHY (Rev A0)
@@ -49,7 +49,7 @@
 			reg = <0x0>;
 			next-level-cache = <&L2>;
 			bus-frequency = <320000000>;
-			clock-frequency = <800000000>;
+			clock-frequency = <480000000>;
 			timebase-frequency = <40000000>;
 		};
 
@@ -58,7 +58,7 @@
 			reg = <0x1>;
 			next-level-cache = <&L2>;
 			bus-frequency = <320000000>;
-			clock-frequency = <800000000>;
+			clock-frequency = <480000000>;
 			timebase-frequency = <40000000>;
 			enable-method = "spin-table";
 			cpu-release-addr = <0x0 0x0ff00800>;
@@ -328,5 +328,18 @@
 				  0x1000000 0x0 0x0
 				  0x0 0x100000>;
 		};
+	};
+};
+
+/* FMan IM normal RX IRQ; paired with the interrupt-capable driver. */
+/ {
+	fman_im: ethernet@e0100000 {
+		compatible = "cisco,p1023-fman-im";
+		reg = <0x0 0xe0100000 0x0 0x00100000>;
+		interrupt-parent = <&mpic>;
+		/* Current board MPIC uses two cells; NXP P1023 SDK uses four. */
+		interrupts = <24 2>, <16 2>;
+		interrupt-names = "normal", "error";
+		/* No guessed phy-handle: retain/review existing PHY handling separately. */
 	};
 };

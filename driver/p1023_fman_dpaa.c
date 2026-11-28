@@ -9,7 +9,12 @@
 #include <linux/iopoll.h>
 #include <linux/ip.h>
 #include <linux/ipv6.h>
+#include <linux/of_address.h>
 #include <linux/of_mdio.h>
+#include <linux/reboot.h>
+#include <linux/workqueue.h>
+#include <asm/cacheflush.h>
+#include <asm/reg.h>
 #include <linux/of_net.h>
 #include <linux/phy.h>
 #include <linux/platform_device.h>
@@ -20,14 +25,14 @@
 #include <soc/fsl/qman.h>
 #include "fman.h"
 #include "p1023_fman_ucode.h"
+#include "p1023_fman_ucode_r1_1.h"
 
 #define DRV_NAME "p1023_fman_dpaa"
-#define RX_COUNT 512
+#define RX_COUNT 1024
 #define TX_COUNT 256
 #define RX_OFFSET 64
 #define RX_SIZE 2048
 #define TX_OFFSET 64
-#define TX_SG_COUNT 16
 #define FQ_COUNT 5
 #define FD_ERRORS 0x070c0000
 #define PORT_ENABLE 0x80000000
@@ -46,8 +51,6 @@ struct p1023_fq {
 struct p1023_buffer {
 	struct hlist_node node;
 	struct page *page;
-	struct sk_buff *skb;
-	unsigned int nents;
 	void *data;
 	dma_addr_t dma;
 	unsigned int len;
@@ -59,7 +62,9 @@ struct p1023_napi {
 	u32 polls, frames, rx_csum;
 	struct p1023_priv *priv;
 	struct bm_buffer recycled[8];
-	u8 recycled_count;
+	u8 recycled_count, eqcr_pi, eqcr_avail;
+	void *eqcr;
+	void __iomem *qman_ci;
 };
 
 struct p1023_priv {
@@ -72,23 +77,44 @@ struct p1023_priv {
 	struct page_pool *page_pool;
 	struct p1023_fq fqs[FQ_COUNT];
 	struct p1023_buffer rx[RX_COUNT], tx[TX_COUNT];
-	DECLARE_HASHTABLE(rx_hash, 9);
+	DECLARE_HASHTABLE(rx_hash, 10);
 	DECLARE_HASHTABLE(tx_hash, 8);
 	DECLARE_BITMAP(tx_used, TX_COUNT);
 	spinlock_t tx_lock;
 	unsigned int pending;
 	atomic_t rx_errors, tx_errors, rx_dropped, tx_dropped;
-	u32 fault, tx_sg;
+	u32 fault, tx_busy, svr, ucode_version;
+	struct delayed_work recovery;
 	bool running, initialized;
 };
 
 #include "p1023_dpaa_hw.h"
 
+static void p1023_recover(struct work_struct *work)
+{
+	struct p1023_priv *priv = container_of(to_delayed_work(work),
+					       struct p1023_priv, recovery);
+
+	netdev_err(
+		priv->ndev,
+		"DPAA fault: pending=%u dma=%08x rx=%08x tx=%08x; restarting\n",
+		READ_ONCE(priv->pending), ioread32be(priv->fman + FM_DMA_OFF),
+		ioread32be(priv->bmi_rx0 + 4), ioread32be(priv->bmi_tx0 + 4));
+	/* Queue ownership is uncertain: retain DMA buffers until reset. */
+	kernel_restart(NULL);
+}
+
 static void p1023_fault(struct p1023_priv *priv, const char *what)
 {
 	if (!xchg(&priv->fault, true)) {
-		netdev_err(priv->ndev, "%s; reboot required\n", what);
+		unsigned long uptime = ktime_get_boottime_seconds();
+
+		netdev_err(priv->ndev, "%s; scheduling restart\n", what);
 		netif_device_detach(priv->ndev);
+		iowrite32be(0, priv->dtsec0 + DTSEC_MACCFG1);
+		/* Limit a repeatedly failing board to at most one restart per minute. */
+		schedule_delayed_work(&priv->recovery,
+				      uptime < 60 ? (60 - uptime) * HZ : HZ);
 	}
 }
 
@@ -152,30 +178,35 @@ static void p1023_init_ports(struct p1023_priv *priv)
 	iowrite32be(0, rx + 0x18);
 	iowrite32be(RX_OFFSET << 16, rx + 0x1c);
 	iowrite32be(0x00440000, rx + 0x20); /* Ethernet hardware parser */
-	iowrite32be(0x803c0000, rx + 0x24); /* ordered RX attributes */
+	iowrite32be(0x823c0000, rx + 0x24); /* ordered RX attributes */
 	iowrite32be(priv->fqs[RX_DEFAULT].fq.fqid, rx + 0x60);
 	iowrite32be(priv->fqs[RX_ERROR].fq.fqid, rx + 0x64);
-	iowrite32be(0x000c0000, rx + 0x68); /* discard physical/oversized frames */
+	iowrite32be(0x000c0000,
+		    rx + 0x68); /* discard physical/oversized frames */
 	iowrite32be(FD_ERRORS, rx + 0x6c);
-	iowrite32be(0x00d40000, rx + 0x70); /* QMI enqueue + order restoration */
+	iowrite32be(0x00d40000,
+		    rx + 0x70); /* QMI enqueue + order restoration */
 	iowrite32be(0xc0000000 | (bpid << 16) | RX_SIZE, rx + 0x100);
 	for (i = 1; i < 4; i++)
 		iowrite32be(0, rx + 0x100 + i * 4);
 	iowrite32be(0, rx + 0x180); /* no depletion pause policy */
 	iowrite32be(PORT_ENABLE, rx + 0x200);
 	iowrite32be(0x10000000, rx + QMI_OFFSET);
-	iowrite32be(0x005000c0, rx + QMI_OFFSET + 0x1c); /* release after enqueue */
+	iowrite32be(0x005000c0,
+		    rx + QMI_OFFSET + 0x1c); /* release after enqueue */
 
 	iowrite32be(0, tx);
 	iowrite32be(0, tx + 0x08);
 	iowrite32be(0x00001013, tx + 0x0c);
 	iowrite32be(0, tx + 0x10);
-	iowrite32be(0x00000202, tx + 0x14); /* parse result: buffer 0 -> IC 32, 32 bytes */
+	iowrite32be(0x00000202,
+		    tx + 0x14); /* parse result: buffer 0 -> IC 32, 32 bytes */
 	iowrite32be(0x00580000, tx + 0x18); /* QMI dequeue */
 	iowrite32be(0x80000000, tx + 0x1c);
 	iowrite32be(priv->fqs[TX_CONFIRM].fq.fqid, tx + 0x20);
 	iowrite32be(priv->fqs[TX_ERROR].fq.fqid, tx + 0x24);
-	iowrite32be(0x00d40000, tx + 0x28); /* QMI enqueue + order restoration */
+	iowrite32be(0x00d40000,
+		    tx + 0x28); /* QMI enqueue + order restoration */
 	iowrite32be(PORT_ENABLE, tx + 0x200);
 	iowrite32be(0x10000000, tx + QMI_OFFSET);
 	iowrite32be(0x005002c0, tx + QMI_OFFSET + 0x1c);
@@ -184,47 +215,26 @@ static void p1023_init_ports(struct p1023_priv *priv)
 	iowrite32be(0x10000400, tx + QMI_OFFSET + 0x30);
 }
 
-static void p1023_unmap_tx(struct p1023_priv *priv, struct p1023_buffer *buf)
-{
-	struct qm_sg_entry *sgt = buf->data + TX_OFFSET;
-	int i;
-
-	for (i = 0; i < buf->nents; i++) {
-		if (i)
-			dma_unmap_page(priv->dev, qm_sg_addr(&sgt[i]),
-				       qm_sg_entry_get_len(&sgt[i]), DMA_TO_DEVICE);
-		else
-			dma_unmap_single(priv->dev, qm_sg_addr(&sgt[0]),
-					 qm_sg_entry_get_len(&sgt[0]), DMA_TO_DEVICE);
-	}
-	buf->nents = 0;
-}
-
-static void p1023_complete_tx(struct p1023_priv *priv,
-			       const struct qm_fd *fd, bool error)
+static void p1023_complete_tx(struct p1023_priv *priv, const struct qm_fd *fd,
+			      bool error)
 {
 	struct p1023_buffer *buf;
 	dma_addr_t addr = qm_fd_addr(fd);
 	unsigned long flags;
 	unsigned int index;
-	struct sk_buff *skb;
 
+	spin_lock_irqsave(&priv->tx_lock, flags);
 	hash_for_each_possible(priv->tx_hash, buf, node, addr) {
 		if (buf->dma != addr)
 			continue;
 		index = buf - priv->tx;
-		spin_lock_irqsave(&priv->tx_lock, flags);
 		if (!test_bit(index, priv->tx_used)) {
 			spin_unlock_irqrestore(&priv->tx_lock, flags);
 			p1023_fault(priv, "duplicate TX completion");
 			return;
 		}
 		dma_sync_single_range_for_cpu(priv->dev, buf->dma, 0,
-					      TX_OFFSET + buf->nents * sizeof(struct qm_sg_entry),
-					      DMA_TO_DEVICE);
-		p1023_unmap_tx(priv, buf);
-		skb = buf->skb;
-		buf->skb = NULL;
+					      TX_OFFSET + buf->len, DMA_TO_DEVICE);
 		clear_bit(index, priv->tx_used);
 		priv->pending--;
 		netdev_completed_queue(priv->ndev, 1, buf->len);
@@ -232,12 +242,13 @@ static void p1023_complete_tx(struct p1023_priv *priv,
 			atomic_inc(&priv->tx_errors);
 		else
 			dev_sw_netstats_tx_add(priv->ndev, 1, buf->len);
-		if (priv->running && !priv->fault && netif_queue_stopped(priv->ndev))
+		if (priv->running && !priv->fault &&
+		    netif_queue_stopped(priv->ndev))
 			netif_wake_queue(priv->ndev);
 		spin_unlock_irqrestore(&priv->tx_lock, flags);
-		dev_consume_skb_any(skb);
 		return;
 	}
+	spin_unlock_irqrestore(&priv->tx_lock, flags);
 	p1023_fault(priv, "unknown TX completion address");
 }
 
@@ -321,18 +332,19 @@ recycle:
 }
 
 static enum qman_cb_dqrr_result p1023_dqrr(struct qman_portal *portal,
-	struct qman_fq *fq, const struct qm_dqrr_entry *dq, bool sched_napi)
+					   struct qman_fq *fq,
+					   const struct qm_dqrr_entry *dq,
+					   bool sched_napi)
 {
 	struct p1023_fq *queue = container_of(fq, struct p1023_fq, fq);
 	struct p1023_priv *priv = queue->priv;
-	struct p1023_napi *np = NULL;
-	int cpu;
+	struct p1023_napi *np = this_cpu_ptr(priv->pcpu);
 	bool error = be32_to_cpu(dq->fd.status) & FD_ERRORS;
 
-	for_each_cpu(cpu, qman_affine_cpus()) {
-		np = per_cpu_ptr(priv->pcpu, cpu);
-		if (np->portal == portal)
-			break;
+	if (unlikely(np->portal != portal)) {
+		qman_p_irqsource_remove(portal, QM_PIRQ_DQRI);
+		p1023_fault(priv, "unexpected QMan portal CPU");
+		return qman_cb_dqrr_stop;
 	}
 	if (sched_napi) {
 		qman_p_irqsource_remove(portal, QM_PIRQ_DQRI);
@@ -340,9 +352,11 @@ static enum qman_cb_dqrr_result p1023_dqrr(struct qman_portal *portal,
 		return qman_cb_dqrr_stop;
 	}
 	if (queue->type == RX_DEFAULT || queue->type == RX_ERROR)
-		p1023_receive(priv, np, &dq->fd, error || queue->type == RX_ERROR);
+		p1023_receive(priv, np, &dq->fd,
+			      error || queue->type == RX_ERROR);
 	else
-		p1023_complete_tx(priv, &dq->fd, error || queue->type == TX_ERROR);
+		p1023_complete_tx(priv, &dq->fd,
+				  error || queue->type == TX_ERROR);
 	return qman_cb_dqrr_consume;
 }
 
@@ -419,10 +433,10 @@ static void p1023_free_buffers(struct p1023_priv *priv)
 	page_pool_destroy(priv->page_pool);
 	for (i = 0; i < TX_COUNT; i++) {
 		buf = &priv->tx[i];
-		if (!buf->data)
-			continue;
-		dma_unmap_single(priv->dev, buf->dma, PAGE_SIZE, DMA_TO_DEVICE);
-		free_page((unsigned long)buf->data);
+		if (buf->data) {
+			dma_unmap_single(priv->dev, buf->dma, PAGE_SIZE, DMA_TO_DEVICE);
+			free_page((unsigned long)buf->data);
+		}
 	}
 }
 
@@ -453,6 +467,7 @@ static int p1023_alloc_buffers(struct p1023_priv *priv)
 		buf->dma = page_pool_get_dma_addr(buf->page);
 		hash_add(priv->rx_hash, &buf->node, buf->dma);
 	}
+
 	for (i = 0; i < TX_COUNT; i++) {
 		buf = &priv->tx[i];
 		buf->data = (void *)get_zeroed_page(GFP_KERNEL);
@@ -503,39 +518,43 @@ static int p1023_tx_csum(struct sk_buff *skb, struct fman_prs_result *prs,
 	return 0;
 }
 
-static int p1023_map_tx(struct p1023_priv *priv, struct p1023_buffer *buf,
-			 struct sk_buff *skb)
+/* The board uses these EQCRs exclusively; never mix with qman_enqueue().
+ * P1023 CI layout: PI +0, CI +4. Each 64-byte entry spans two cache lines.
+ */
+struct p1023_eqcr_entry {
+	u8 verb, dca;
+	__be16 seqnum;
+	__be32 reserved, fqid, tag;
+	struct qm_fd fd;
+	u8 padding[32];
+};
+
+static int p1023_enqueue(struct p1023_priv *priv, const struct qm_fd *fd)
 {
-	struct qm_sg_entry *sgt = buf->data + TX_OFFSET;
-	dma_addr_t addr;
-	unsigned int len;
-	int i;
+	struct p1023_napi *np = this_cpu_ptr(priv->pcpu);
+	struct p1023_eqcr_entry *entry = np->eqcr + (np->eqcr_pi & 7) * 64;
+	u8 ci;
 
-	/* FMan accepts at most 16 entries, including the linear head. */
-	if (skb_shinfo(skb)->nr_frags >= TX_SG_COUNT && __skb_linearize(skb))
-		return -ENOMEM;
-	buf->nents = 0;
-	for (i = 0; i <= skb_shinfo(skb)->nr_frags; i++) {
-		if (i) {
-			skb_frag_t *frag = &skb_shinfo(skb)->frags[i - 1];
-
-			len = skb_frag_size(frag);
-			addr = skb_frag_dma_map(priv->dev, frag, 0, len, DMA_TO_DEVICE);
-		} else {
-			len = skb_headlen(skb);
-			addr = dma_map_single(priv->dev, skb->data, len, DMA_TO_DEVICE);
+	BUILD_BUG_ON(sizeof(*entry) != 64);
+	BUILD_BUG_ON(BITS_PER_LONG != 32);
+	if (!np->eqcr_avail) {
+		ci = ioread32be(np->qman_ci + 4) & 7;
+		np->eqcr_avail = 7 - ((np->eqcr_pi - ci) & 7);
+		if (!np->eqcr_avail) {
+			priv->tx_busy++;
+			return -EBUSY;
 		}
-		if (dma_mapping_error(priv->dev, addr)) {
-			p1023_unmap_tx(priv, buf);
-			return -ENOMEM;
-		}
-		sgt[i] = (struct qm_sg_entry){};
-		qm_sg_entry_set64(&sgt[i], addr);
-		qm_sg_entry_set_len(&sgt[i], len);
-		sgt[i].bpid = 0xff;
-		buf->nents++;
 	}
-	qm_sg_entry_set_f(&sgt[i - 1], len);
+	/* Only bytes 0..31 contain command data; the reserved tail stays zero. */
+	memset((u8 *)entry + 1, 0, 31);
+	entry->fqid = cpu_to_be32(priv->fqs[TX_QUEUE].fq.fqid);
+	entry->tag = cpu_to_be32((u32)&priv->fqs[TX_QUEUE].fq);
+	entry->fd = *fd;
+	dma_wmb();
+	WRITE_ONCE(entry->verb, 1 | ((np->eqcr_pi & 8) ? 0x80 : 0));
+	flush_dcache_range((unsigned long)entry, (unsigned long)entry + 32);
+	np->eqcr_pi = (np->eqcr_pi + 1) & 15;
+	np->eqcr_avail--;
 	return 0;
 }
 
@@ -548,6 +567,8 @@ static netdev_tx_t p1023_xmit(struct sk_buff *skb, struct net_device *ndev)
 	unsigned int index;
 	int ret;
 
+	if (unlikely(skb->len > RX_SIZE - TX_OFFSET))
+		goto drop;
 	spin_lock_irqsave(&priv->tx_lock, flags);
 	index = find_first_zero_bit(priv->tx_used, TX_COUNT);
 	if (index == TX_COUNT) {
@@ -555,47 +576,47 @@ static netdev_tx_t p1023_xmit(struct sk_buff *skb, struct net_device *ndev)
 		spin_unlock_irqrestore(&priv->tx_lock, flags);
 		return NETDEV_TX_BUSY;
 	}
-	if (skb_put_padto(skb, ETH_ZLEN)) {
-		spin_unlock_irqrestore(&priv->tx_lock, flags);
-		return NETDEV_TX_OK;
-	}
+	set_bit(index, priv->tx_used);
+	spin_unlock_irqrestore(&priv->tx_lock, flags);
+
 	buf = &priv->tx[index];
-	if (p1023_tx_csum(skb, buf->data, &fd) || p1023_map_tx(priv, buf, skb))
+	/* Software gathering, like ep93xx: hardware never sees an SG table.
+	 * Copy/checksum work does not hold the completion lock or disable IRQs.
+	 */
+	if (p1023_tx_csum(skb, buf->data, &fd) ||
+	    skb_copy_bits(skb, 0, buf->data + TX_OFFSET, skb->len)) {
+		spin_lock_irqsave(&priv->tx_lock, flags);
+		clear_bit(index, priv->tx_used);
+		spin_unlock_irqrestore(&priv->tx_lock, flags);
 		goto drop;
+	}
 	buf->len = skb->len;
 	qm_fd_addr_set64(&fd, buf->dma);
-	qm_fd_set_sg(&fd, TX_OFFSET, buf->len);
+	qm_fd_set_contig(&fd, TX_OFFSET, buf->len);
 	fd.bpid = 0xff;
 	fd.cmd |= cpu_to_be32(FM_FD_CMD_FCO | priv->fqs[TX_CONFIRM].fq.fqid);
 	dma_sync_single_range_for_device(priv->dev, buf->dma, 0,
-					 TX_OFFSET + buf->nents * sizeof(struct qm_sg_entry),
-					 DMA_TO_DEVICE);
-	ret = qman_enqueue(&priv->fqs[TX_QUEUE].fq, &fd);
+					TX_OFFSET + buf->len, DMA_TO_DEVICE);
+	spin_lock_irqsave(&priv->tx_lock, flags);
+	ret = p1023_enqueue(priv, &fd);
 	if (ret) {
-		dma_sync_single_range_for_cpu(priv->dev, buf->dma, 0,
-					      TX_OFFSET + buf->nents * sizeof(struct qm_sg_entry),
-					      DMA_TO_DEVICE);
-		p1023_unmap_tx(priv, buf);
-		if (ret == -EBUSY && priv->pending) {
+		clear_bit(index, priv->tx_used);
+		if (priv->pending)
 			netif_stop_queue(ndev);
-			spin_unlock_irqrestore(&priv->tx_lock, flags);
-			return NETDEV_TX_BUSY; /* pending completions wake the queue */
-		}
-		goto drop;
+		spin_unlock_irqrestore(&priv->tx_lock, flags);
+		dma_sync_single_range_for_cpu(priv->dev, buf->dma, 0,
+					      TX_OFFSET + buf->len, DMA_TO_DEVICE);
+		return NETDEV_TX_BUSY;
 	}
-	if (buf->nents > 1)
-		priv->tx_sg++;
-	buf->skb = skb;
-	set_bit(index, priv->tx_used);
 	priv->pending++;
 	netdev_sent_queue(ndev, buf->len);
 	if (priv->pending == TX_COUNT)
 		netif_stop_queue(ndev);
 	spin_unlock_irqrestore(&priv->tx_lock, flags);
+	dev_consume_skb_any(skb);
 	return NETDEV_TX_OK;
 drop:
 	atomic_inc(&priv->tx_dropped);
-	spin_unlock_irqrestore(&priv->tx_lock, flags);
 	dev_kfree_skb_any(skb);
 	return NETDEV_TX_OK;
 }
@@ -605,8 +626,11 @@ static void p1023_adjust_link(struct net_device *ndev)
 	struct p1023_priv *priv = netdev_priv(ndev);
 	struct phy_device *phy = ndev->phydev;
 
-	if (phy->link) {
+	iowrite32be(0, priv->dtsec0 + DTSEC_MACCFG1);
+	if (phy->link && READ_ONCE(priv->running) && !priv->fault) {
 		p1023_configure_dtsec_speed(priv, phy->speed, phy->duplex);
+		iowrite32be(DTSEC_MACCFG1_RX_EN | DTSEC_MACCFG1_TX_EN,
+			    priv->dtsec0 + DTSEC_MACCFG1);
 		netif_carrier_on(ndev);
 	} else {
 		netif_carrier_off(ndev);
@@ -638,6 +662,8 @@ fail:
 	return ret;
 }
 
+static void p1023_set_rx_mode(struct net_device *ndev);
+
 static int p1023_open(struct net_device *ndev)
 {
 	struct p1023_priv *priv = netdev_priv(ndev);
@@ -651,12 +677,11 @@ static int p1023_open(struct net_device *ndev)
 			return ret;
 	}
 	p1023_program_mac_addr(priv, ndev->dev_addr);
+	p1023_set_rx_mode(ndev);
 	WRITE_ONCE(priv->running, true);
 	iowrite32be(0x90000000, priv->bmi_tx0 + QMI_OFFSET);
 	iowrite32be(PORT_ENABLE, priv->bmi_tx0);
 	iowrite32be(PORT_ENABLE, priv->bmi_rx0);
-	iowrite32be(DTSEC_MACCFG1_RX_EN | DTSEC_MACCFG1_TX_EN,
-		    priv->dtsec0 + DTSEC_MACCFG1);
 	phy_start(ndev->phydev);
 	netif_start_queue(ndev);
 	return 0;
@@ -665,7 +690,8 @@ static int p1023_open(struct net_device *ndev)
 static int p1023_stop(struct net_device *ndev)
 {
 	struct p1023_priv *priv = netdev_priv(ndev);
-	int i;
+	struct p1023_napi *np;
+	int i, cpu;
 
 	WRITE_ONCE(priv->running, false);
 	netif_tx_disable(ndev);
@@ -684,6 +710,12 @@ static int p1023_stop(struct net_device *ndev)
 	iowrite32be(0x10000000, priv->bmi_tx0 + QMI_OFFSET);
 	iowrite32be(0x10000000, priv->bmi_rx0 + QMI_OFFSET);
 	iowrite32be(0, priv->dtsec0 + DTSEC_MACCFG1);
+	for_each_cpu(cpu, qman_affine_cpus()) {
+		np = per_cpu_ptr(priv->pcpu, cpu);
+		napi_synchronize(&np->napi);
+	}
+	if (!READ_ONCE(priv->pending))
+		netdev_reset_queue(ndev);
 	return 0;
 }
 
@@ -695,6 +727,49 @@ static int p1023_set_mac(struct net_device *ndev, void *addr)
 	if (!ret)
 		p1023_program_mac_addr(priv, ndev->dev_addr);
 	return ret;
+}
+
+static void p1023_set_rx_mode(struct net_device *ndev)
+{
+	struct p1023_priv *priv = netdev_priv(ndev);
+	u32 mode = ioread32be(priv->dtsec0 + DTSEC_RCTRL) & ~DTSEC_RCTRL_PROM;
+
+	if ((ndev->flags & IFF_PROMISC) || !netdev_uc_empty(ndev))
+		mode |= 8;
+	if ((ndev->flags & (IFF_PROMISC | IFF_ALLMULTI)) ||
+	    !netdev_mc_empty(ndev))
+		mode |= 1;
+	iowrite32be(mode, priv->dtsec0 + DTSEC_RCTRL);
+}
+
+/* Keep hardware counters separate: some discard causes may overlap. */
+static const char p1023_stat_names[][ETH_GSTRING_LEN] = {
+	"rx_bmi_discard",   "rx_bmi_no_buffer", "rx_mac_crc",
+	"rx_mac_alignment", "rx_mac_drop",	"tx_ring_busy",
+};
+
+static void p1023_get_strings(struct net_device *ndev, u32 set, u8 *data)
+{
+	if (set == ETH_SS_STATS)
+		memcpy(data, p1023_stat_names, sizeof(p1023_stat_names));
+}
+
+static int p1023_get_sset_count(struct net_device *ndev, int set)
+{
+	return set == ETH_SS_STATS ? ARRAY_SIZE(p1023_stat_names) : -EOPNOTSUPP;
+}
+
+static void p1023_get_ethtool_stats(struct net_device *ndev,
+				    struct ethtool_stats *stats, u64 *data)
+{
+	struct p1023_priv *priv = netdev_priv(ndev);
+
+	data[0] = ioread32be(priv->bmi_rx0 + 0x214);
+	data[1] = ioread32be(priv->bmi_rx0 + 0x21c);
+	data[2] = ioread32be(priv->dtsec0 + 0x224);
+	data[3] = ioread32be(priv->dtsec0 + 0x23c);
+	data[4] = ioread32be(priv->dtsec0 + 0x25c);
+	data[5] = READ_ONCE(priv->tx_busy);
 }
 
 static void p1023_stats(struct net_device *ndev, struct rtnl_link_stats64 *stats)
@@ -719,12 +794,16 @@ static const struct net_device_ops p1023_ops = {
 	.ndo_start_xmit = p1023_xmit,
 	.ndo_tx_timeout = p1023_tx_timeout,
 	.ndo_set_mac_address = p1023_set_mac,
+	.ndo_set_rx_mode = p1023_set_rx_mode,
 	.ndo_validate_addr = eth_validate_addr,
 	.ndo_get_stats64 = p1023_stats,
 };
 
 static const struct ethtool_ops p1023_ethtool_ops = {
 	.get_link = ethtool_op_get_link,
+	.get_strings = p1023_get_strings,
+	.get_sset_count = p1023_get_sset_count,
+	.get_ethtool_stats = p1023_get_ethtool_stats,
 	.get_link_ksettings = phy_ethtool_get_link_ksettings,
 	.set_link_ksettings = phy_ethtool_set_link_ksettings,
 };
@@ -737,45 +816,114 @@ static int p1023_regs_show(struct seq_file *m, void *unused)
 	void __iomem *ci;
 	int cpu, i, ret;
 
-	seq_printf(m, "mode=dpaa running=%d fault=%d pool=%d tx_pending=%u tx_sg=%u\n",
-		   READ_ONCE(priv->running), READ_ONCE(priv->fault),
-		   bman_get_bpid(priv->pool), READ_ONCE(priv->pending), READ_ONCE(priv->tx_sg));
+	seq_printf(
+		m,
+		"mode=dpaa running=%d fault=%d pool=%d tx_pending=%u tx_ring_busy=%u\n",
+		READ_ONCE(priv->running), READ_ONCE(priv->fault),
+		bman_get_bpid(priv->pool), READ_ONCE(priv->pending),
+		READ_ONCE(priv->tx_busy));
+	seq_printf(m, "svr=%08x ucode=%u.%u.%u tx_format=contig\n", priv->svr,
+		   priv->ucode_version >> 16, (priv->ucode_version >> 8) & 255,
+		   priv->ucode_version & 255);
 	seq_printf(m, "rx cfg=%08x status=%08x nia=%08x fq=%u error_fq=%u\n",
 		   ioread32be(priv->bmi_rx0), ioread32be(priv->bmi_rx0 + 4),
 		   ioread32be(priv->bmi_rx0 + 0x20),
 		   priv->fqs[RX_DEFAULT].fq.fqid, priv->fqs[RX_ERROR].fq.fqid);
-	seq_printf(m, "tx cfg=%08x status=%08x nia=%08x fq=%u confirm_fq=%u error_fq=%u\n",
-		   ioread32be(priv->bmi_tx0), ioread32be(priv->bmi_tx0 + 4),
-		   ioread32be(priv->bmi_tx0 + 0x18), priv->fqs[TX_QUEUE].fq.fqid,
-		   priv->fqs[TX_CONFIRM].fq.fqid, priv->fqs[TX_ERROR].fq.fqid);
+	seq_printf(
+		m,
+		"tx cfg=%08x status=%08x nia=%08x fq=%u confirm_fq=%u error_fq=%u\n",
+		ioread32be(priv->bmi_tx0), ioread32be(priv->bmi_tx0 + 4),
+		ioread32be(priv->bmi_tx0 + 0x18), priv->fqs[TX_QUEUE].fq.fqid,
+		priv->fqs[TX_CONFIRM].fq.fqid, priv->fqs[TX_ERROR].fq.fqid);
 	seq_printf(m, "qman_error=%08x bman_error=%08x bman_fbpr_fpc=%08x\n",
-		   ioread32be(priv->qbman + 0xe00), ioread32be(priv->qbman + 0x2e00),
+		   ioread32be(priv->qbman + 0xe00),
+		   ioread32be(priv->qbman + 0x2e00),
 		   ioread32be(priv->qbman + 0x2800));
 	for (i = 0; i < FQ_COUNT; i++) {
 		ret = qman_query_fq_np(&priv->fqs[i].fq, &state);
 		if (ret)
-			seq_printf(m, "fq=%u query_error=%d\n", priv->fqs[i].fq.fqid, ret);
+			seq_printf(m, "fq=%u query_error=%d\n",
+				   priv->fqs[i].fq.fqid, ret);
 		else
-			seq_printf(m, "fq=%u state=%02x frames=%u\n", priv->fqs[i].fq.fqid,
-				   state.state, qm_mcr_np_get(&state, frm_cnt));
+			seq_printf(m, "fq=%u state=%02x frames=%u\n",
+				   priv->fqs[i].fq.fqid, state.state,
+				   qm_mcr_np_get(&state, frm_cnt));
 	}
 	for_each_cpu(cpu, qman_affine_cpus()) {
 		np = per_cpu_ptr(priv->pcpu, cpu);
-		seq_printf(m, "portal_cpu=%d napi_polls=%u frames=%u rx_csum=%u\n", cpu,
-			   READ_ONCE(np->polls), READ_ONCE(np->frames),
+		seq_printf(m,
+			   "portal_cpu=%d napi_polls=%u frames=%u rx_csum=%u\n",
+			   cpu, READ_ONCE(np->polls), READ_ONCE(np->frames),
 			   READ_ONCE(np->rx_csum));
 		ci = priv->bman_ci + cpu * 0x1000;
-		seq_printf(m, "bman_cpu=%d rcr_pi=%08x rcr_ci=%08x isr=%08x ier=%08x\n",
-			   cpu, ioread32be(ci), ioread32be(ci + 4),
-			   ioread32be(ci + 0xe00), ioread32be(ci + 0xe04));
+		seq_printf(
+			m,
+			"bman_cpu=%d rcr_pi=%08x rcr_ci=%08x isr=%08x ier=%08x\n",
+			cpu, ioread32be(ci), ioread32be(ci + 4),
+			ioread32be(ci + 0xe00), ioread32be(ci + 0xe04));
 	}
 	return 0;
+}
+
+static int p1023_map_portals(struct p1023_priv *priv)
+{
+	struct device_node *node;
+	struct resource ce, ci;
+	struct p1023_napi *np;
+	u32 cpu;
+	int ret, i;
+
+	for_each_compatible_node(node, NULL, "fsl,qman-portal") {
+		if (of_property_read_u32(node, "cell-index", &cpu) ||
+		    !cpumask_test_cpu(cpu, qman_affine_cpus()))
+			continue;
+		np = per_cpu_ptr(priv->pcpu, cpu);
+		ret = of_address_to_resource(node, 0, &ce);
+		if (!ret)
+			ret = of_address_to_resource(node, 1, &ci);
+		if (ret)
+			goto fail;
+		np->eqcr = devm_memremap(priv->dev, ce.start,
+					 resource_size(&ce), MEMREMAP_WB);
+		if (IS_ERR(np->eqcr)) {
+			ret = PTR_ERR(np->eqcr);
+			goto fail;
+		}
+		np->qman_ci =
+			devm_ioremap(priv->dev, ci.start, resource_size(&ci));
+		if (!np->qman_ci) {
+			ret = -ENOMEM;
+			goto fail;
+		}
+		np->eqcr_pi = ioread32be(np->qman_ci) & 15;
+		if ((np->eqcr_pi & 7) != (ioread32be(np->qman_ci + 4) & 7)) {
+			ret = -EBUSY;
+			goto fail;
+		}
+		np->eqcr_avail = 7;
+		for (i = 0; i < 8; i++) {
+			unsigned long tail = (unsigned long)np->eqcr + i * 64 + 32;
+
+			memset((void *)tail, 0, 32);
+			flush_dcache_range(tail, tail + 32);
+		}
+	}
+	for_each_cpu(cpu, qman_affine_cpus())
+		if (!per_cpu_ptr(priv->pcpu, cpu)->qman_ci)
+			return -ENODEV;
+	return 0;
+fail:
+	of_node_put(node);
+	return ret;
 }
 
 static int p1023_probe(struct platform_device *pdev)
 {
 	struct device *dev = &pdev->dev;
-	struct device_node *phy_np;
+	struct device_node *phy_np, *mdio_np;
+	struct mii_bus *mdio_bus;
+	struct resource resource;
+	u32 portal_base;
 	struct net_device *ndev;
 	struct p1023_priv *priv;
 	struct p1023_napi *np;
@@ -788,6 +936,9 @@ static int p1023_probe(struct platform_device *pdev)
 		return -ENODEV;
 	if (!qman_portals_probed() || !bman_portals_probed())
 		return -EPROBE_DEFER;
+	/* Linux's EQCR software state must have no other producer. */
+	if (IS_ENABLED(CONFIG_FSL_DPAA_ETH) || IS_ENABLED(CONFIG_FSL_QMAN_TEST))
+		return -EBUSY;
 	ret = dma_set_mask_and_coherent(dev, DMA_BIT_MASK(32));
 	if (ret)
 		return ret;
@@ -799,11 +950,28 @@ static int p1023_probe(struct platform_device *pdev)
 	priv->ndev = ndev;
 	priv->dev = dev;
 	spin_lock_init(&priv->tx_lock);
+	INIT_DELAYED_WORK(&priv->recovery, p1023_recover);
+	ndev->priv_flags &= ~IFF_TX_SKB_SHARING;
 	hash_init(priv->rx_hash);
 	hash_init(priv->tx_hash);
-	priv->fman = devm_ioremap(dev, P1023_FMAN_PHYS, P1023_FMAN_SIZE);
+	priv->svr = mfspr(SPRN_SVR);
+	ret = of_address_to_resource(dev->of_node, 0, &resource);
+	if (ret)
+		goto free_netdev;
+	if (!devm_request_mem_region(dev, resource.start, FM_MDIO0_OFF,
+				     DRV_NAME)) {
+		ret = -EBUSY;
+		goto free_netdev;
+	}
+	priv->fman =
+		devm_ioremap(dev, resource.start, resource_size(&resource));
+	if (of_property_read_u32(dev->of_node->parent, "cisco,portal-base",
+				 &portal_base)) {
+		ret = -EINVAL;
+		goto free_netdev;
+	}
 	priv->qbman = devm_ioremap(dev, 0xe0088000, 0x3000);
-	priv->bman_ci = devm_ioremap(dev, 0xff300000, 0x2000);
+	priv->bman_ci = devm_ioremap(dev, portal_base + 0x300000, 0x2000);
 	if (!priv->fman || !priv->qbman || !priv->bman_ci) {
 		ret = -ENOMEM;
 		goto free_netdev;
@@ -814,21 +982,40 @@ static int p1023_probe(struct platform_device *pdev)
 	priv->dtsec0 = priv->fman + FM_DTSEC0_OFF;
 	a1 = ioread32be(priv->dtsec0 + DTSEC_MACSTNADDR1);
 	a2 = ioread32be(priv->dtsec0 + DTSEC_MACSTNADDR2);
-	mac[0] = a2 >> 16; mac[1] = a2 >> 24;
-	mac[2] = a1; mac[3] = a1 >> 8; mac[4] = a1 >> 16; mac[5] = a1 >> 24;
+	mac[0] = a2 >> 16;
+	mac[1] = a2 >> 24;
+	mac[2] = a1;
+	mac[3] = a1 >> 8;
+	mac[4] = a1 >> 16;
+	mac[5] = a1 >> 24;
 	if (is_valid_ether_addr(mac)) {
 		eth_hw_addr_set(ndev, mac);
 	} else {
-		/* Userspace can supply the EEPROM MAC before opening the interface. */
+		/* ap-hardware assigns the EEPROM MAC before netifd starts. */
 		eth_hw_addr_random(ndev);
-		dev_info(dev, "no ROMMON MAC; using a random address\n");
+		dev_info(
+			dev,
+			"no ROMMON MAC; waiting for EEPROM identity service\n");
 	}
 	iowrite32be(0, priv->dtsec0 + DTSEC_MACCFG1);
 	ret = p1023_stop_port(priv->bmi_rx0, false);
 	if (!ret)
 		ret = p1023_stop_port(priv->bmi_tx0, true);
-	if (!ret)
+	if (!ret) {
+		phy_np = of_parse_phandle(dev->of_node, "phy-handle", 0);
+		mdio_np = of_get_parent(phy_np);
+		of_node_put(phy_np);
+		mdio_bus = of_mdio_find_bus(mdio_np);
+		of_node_put(mdio_np);
+		if (!mdio_bus) {
+			ret = -EPROBE_DEFER;
+			goto free_netdev;
+		}
+		mutex_lock(&mdio_bus->mdio_lock);
 		ret = p1023_fman_hw_init(priv, ndev->dev_addr);
+		mutex_unlock(&mdio_bus->mdio_lock);
+		put_device(&mdio_bus->dev);
+	}
 	if (ret)
 		goto free_netdev;
 	ndev->tstats = netdev_alloc_pcpu_stats(struct pcpu_sw_netstats);
@@ -837,6 +1024,9 @@ static int p1023_probe(struct platform_device *pdev)
 		ret = -ENOMEM;
 		goto free_pcpu;
 	}
+	ret = p1023_map_portals(priv);
+	if (ret)
+		goto free_pcpu;
 	ret = p1023_alloc_buffers(priv);
 	if (ret)
 		goto free_pcpu;
@@ -868,10 +1058,11 @@ static int p1023_probe(struct platform_device *pdev)
 	ndev->ethtool_ops = &p1023_ethtool_ops;
 	ndev->min_mtu = ETH_MIN_MTU;
 	ndev->max_mtu = 1500;
-	ndev->hw_features = NETIF_F_SG | NETIF_F_IP_CSUM | NETIF_F_IPV6_CSUM | NETIF_F_RXCSUM;
-	ndev->features |= ndev->hw_features;
-	ndev->vlan_features = ndev->hw_features;
-	/* SG also works for tunnels; encapsulated checksums stay in software. */
+	ndev->hw_features =
+		NETIF_F_IP_CSUM | NETIF_F_IPV6_CSUM | NETIF_F_RXCSUM;
+	/* SG describes accepted SKB layout here, not FMan's descriptor format. */
+	ndev->features |= ndev->hw_features | NETIF_F_SG;
+	ndev->vlan_features = NETIF_F_SG;
 	ndev->hw_enc_features = NETIF_F_SG;
 #ifdef CONFIG_BQL
 	netdev_get_tx_queue(ndev, 0)->dql.min_limit = 32768;
@@ -889,10 +1080,13 @@ static int p1023_probe(struct platform_device *pdev)
 	if (ret)
 		goto del_napi;
 	platform_set_drvdata(pdev, ndev);
-	if (!proc_create_single_data("p1023_fman_regs", 0444, NULL, p1023_regs_show, priv))
+	if (!proc_create_single_data("p1023_fman_regs", 0444, NULL,
+				     p1023_regs_show, priv))
 		netdev_warn(ndev, "register diagnostics unavailable\n");
-	netdev_info(ndev, "DPAA: BMan pool %d, RX/TX confirmations via QMan IRQ/NAPI\n",
-		    bman_get_bpid(priv->pool));
+	netdev_info(
+		ndev,
+		"DPAA: BMan pool %d, RX/TX confirmations via QMan IRQ/NAPI\n",
+		bman_get_bpid(priv->pool));
 	return 0;
 del_napi:
 	for_each_cpu(cpu, qman_affine_cpus()) {
