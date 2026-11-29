@@ -1,0 +1,2142 @@
+{
+  "device": "AIR-CAP3702I-E-K9",
+  "date": "2026-11-29",
+  "kernel": "5.15.132",
+  "clock_mhz_measured": 480,
+  "microcode": "160.0.18",
+  "driver_sha256": "74467fdbb31812a892296a2bda8bdf48b8d3d8d0e4d339cf7f9df7a6121bd5f4",
+  "module_sha256": "17436914dbcfdc62b1dec5a67049cef265862326c5bc7ac127f7b0d4f1923efb",
+  "image_sha256": "8e810069dda5d30d2ca9b57517630ccefa13fc52d76cd4275a9320034c6ac970",
+  "peer": "iperf3 3.12 in a VM; USB Ethernet at 5000 Mb/s, link 1000 Mb/s full duplex",
+  "cpu_note": "Whole AP /proc/stat deltas across both cores, including warmup and sampling overhead; no simultaneous VM build",
+  "notes": [
+    "Three 20-second runs after 3 omitted warmup seconds, no sendfile; receiver rates.",
+    "Compared with the earlier V4b series, P1 TX is similar and P4 TX / MSS 1318 TX are lower; no isolated throughput improvement is established.",
+    "Following direct runs: fault=0, tx_pending=0, qman_error=0, bman_error=0, FQs empty; rx_bmi_no_buffer=1215, ring_full=7632.",
+    "Normal traffic did not exhaust EQCR; synthetic deferral results are separate control-flow evidence."
+  ],
+  "runs": [
+    {
+      "scenario": "direct",
+      "case": "p1-rx-1",
+      "started": "2026-11-29T17:09:44.419076+00:00",
+      "client": "ap",
+      "command": [
+        "iperf3",
+        "-c",
+        "192.168.77.1",
+        "-J",
+        "-t",
+        "20",
+        "-O",
+        "3",
+        "-P",
+        "1",
+        "--connect-timeout",
+        "5000",
+        "-R",
+        "--rcv-timeout",
+        "30000"
+      ],
+      "ap_cpu": {
+        "cpu": {
+          "user": 2.83,
+          "nice": 0.0,
+          "system": 42.82,
+          "idle": 2.24,
+          "iowait": 0.0,
+          "irq": 0.0,
+          "softirq": 52.11,
+          "steal": 0.0,
+          "busy": 97.76
+        },
+        "cpu0": {
+          "user": 1.44,
+          "nice": 0.0,
+          "system": 1.01,
+          "idle": 1.98,
+          "iowait": 0.0,
+          "irq": 0.0,
+          "softirq": 95.57,
+          "steal": 0.0,
+          "busy": 98.02
+        },
+        "cpu1": {
+          "user": 4.22,
+          "nice": 0.0,
+          "system": 84.63,
+          "idle": 2.49,
+          "iowait": 0.0,
+          "irq": 0.0,
+          "softirq": 8.66,
+          "steal": 0.0,
+          "busy": 97.51
+        }
+      },
+      "vm_cpu": {
+        "cpu": {
+          "user": 1.31,
+          "nice": 0.0,
+          "system": 0.51,
+          "idle": 80.28,
+          "iowait": 0.17,
+          "irq": 0.0,
+          "softirq": 17.67,
+          "steal": 0.06,
+          "busy": 19.55
+        },
+        "cpu0": {
+          "user": 0.25,
+          "nice": 0.0,
+          "system": 0.08,
+          "idle": 21.77,
+          "iowait": 0.0,
+          "irq": 0.0,
+          "softirq": 77.78,
+          "steal": 0.12,
+          "busy": 78.23
+        },
+        "cpu1": {
+          "user": 2.96,
+          "nice": 0.0,
+          "system": 0.3,
+          "idle": 96.59,
+          "iowait": 0.0,
+          "irq": 0.0,
+          "softirq": 0.11,
+          "steal": 0.04,
+          "busy": 3.41
+        },
+        "cpu2": {
+          "user": 1.0,
+          "nice": 0.0,
+          "system": 0.68,
+          "idle": 98.15,
+          "iowait": 0.07,
+          "irq": 0.0,
+          "softirq": 0.07,
+          "steal": 0.04,
+          "busy": 1.78
+        },
+        "cpu3": {
+          "user": 0.97,
+          "nice": 0.0,
+          "system": 0.9,
+          "idle": 97.5,
+          "iowait": 0.56,
+          "irq": 0.0,
+          "softirq": 0.03,
+          "steal": 0.03,
+          "busy": 1.95
+        }
+      },
+      "received_mbps": 877.866290933991,
+      "retransmits": 409
+    },
+    {
+      "scenario": "direct",
+      "case": "p1-rx-2",
+      "started": "2026-11-29T17:10:09.119069+00:00",
+      "client": "ap",
+      "command": [
+        "iperf3",
+        "-c",
+        "192.168.77.1",
+        "-J",
+        "-t",
+        "20",
+        "-O",
+        "3",
+        "-P",
+        "1",
+        "--connect-timeout",
+        "5000",
+        "-R",
+        "--rcv-timeout",
+        "30000"
+      ],
+      "ap_cpu": {
+        "cpu": {
+          "user": 2.28,
+          "nice": 0.0,
+          "system": 43.06,
+          "idle": 2.24,
+          "iowait": 0.0,
+          "irq": 0.0,
+          "softirq": 52.43,
+          "steal": 0.0,
+          "busy": 97.76
+        },
+        "cpu0": {
+          "user": 1.31,
+          "nice": 0.0,
+          "system": 0.55,
+          "idle": 2.07,
+          "iowait": 0.0,
+          "irq": 0.0,
+          "softirq": 96.08,
+          "steal": 0.0,
+          "busy": 97.93
+        },
+        "cpu1": {
+          "user": 3.25,
+          "nice": 0.0,
+          "system": 85.57,
+          "idle": 2.41,
+          "iowait": 0.0,
+          "irq": 0.0,
+          "softirq": 8.78,
+          "steal": 0.0,
+          "busy": 97.59
+        }
+      },
+      "vm_cpu": {
+        "cpu": {
+          "user": 1.32,
+          "nice": 0.0,
+          "system": 0.46,
+          "idle": 80.18,
+          "iowait": 0.17,
+          "irq": 0.0,
+          "softirq": 17.8,
+          "steal": 0.07,
+          "busy": 19.65
+        },
+        "cpu0": {
+          "user": 0.2,
+          "nice": 0.0,
+          "system": 0.16,
+          "idle": 21.33,
+          "iowait": 0.0,
+          "irq": 0.0,
+          "softirq": 78.1,
+          "steal": 0.2,
+          "busy": 78.67
+        },
+        "cpu1": {
+          "user": 2.76,
+          "nice": 0.0,
+          "system": 0.15,
+          "idle": 96.97,
+          "iowait": 0.04,
+          "irq": 0.0,
+          "softirq": 0.04,
+          "steal": 0.04,
+          "busy": 2.99
+        },
+        "cpu2": {
+          "user": 0.59,
+          "nice": 0.0,
+          "system": 0.94,
+          "idle": 98.05,
+          "iowait": 0.24,
+          "irq": 0.0,
+          "softirq": 0.14,
+          "steal": 0.03,
+          "busy": 1.71
+        },
+        "cpu3": {
+          "user": 1.68,
+          "nice": 0.0,
+          "system": 0.5,
+          "idle": 97.36,
+          "iowait": 0.36,
+          "irq": 0.0,
+          "softirq": 0.04,
+          "steal": 0.07,
+          "busy": 2.28
+        }
+      },
+      "received_mbps": 897.8063481401402,
+      "retransmits": 0
+    },
+    {
+      "scenario": "direct",
+      "case": "p1-rx-3",
+      "started": "2026-11-29T17:10:33.834692+00:00",
+      "client": "ap",
+      "command": [
+        "iperf3",
+        "-c",
+        "192.168.77.1",
+        "-J",
+        "-t",
+        "20",
+        "-O",
+        "3",
+        "-P",
+        "1",
+        "--connect-timeout",
+        "5000",
+        "-R",
+        "--rcv-timeout",
+        "30000"
+      ],
+      "ap_cpu": {
+        "cpu": {
+          "user": 3.23,
+          "nice": 0.0,
+          "system": 43.01,
+          "idle": 1.9,
+          "iowait": 0.0,
+          "irq": 0.0,
+          "softirq": 51.86,
+          "steal": 0.0,
+          "busy": 98.1
+        },
+        "cpu0": {
+          "user": 0.76,
+          "nice": 0.0,
+          "system": 0.68,
+          "idle": 2.87,
+          "iowait": 0.0,
+          "irq": 0.0,
+          "softirq": 95.69,
+          "steal": 0.0,
+          "busy": 97.13
+        },
+        "cpu1": {
+          "user": 5.7,
+          "nice": 0.0,
+          "system": 85.35,
+          "idle": 0.93,
+          "iowait": 0.0,
+          "irq": 0.0,
+          "softirq": 8.02,
+          "steal": 0.0,
+          "busy": 99.07
+        }
+      },
+      "vm_cpu": {
+        "cpu": {
+          "user": 1.21,
+          "nice": 0.0,
+          "system": 0.62,
+          "idle": 80.6,
+          "iowait": 0.15,
+          "irq": 0.0,
+          "softirq": 17.31,
+          "steal": 0.11,
+          "busy": 19.25
+        },
+        "cpu0": {
+          "user": 0.37,
+          "nice": 0.0,
+          "system": 0.12,
+          "idle": 23.55,
+          "iowait": 0.0,
+          "irq": 0.0,
+          "softirq": 75.8,
+          "steal": 0.16,
+          "busy": 76.45
+        },
+        "cpu1": {
+          "user": 0.91,
+          "nice": 0.0,
+          "system": 0.58,
+          "idle": 98.26,
+          "iowait": 0.0,
+          "irq": 0.0,
+          "softirq": 0.15,
+          "steal": 0.11,
+          "busy": 1.74
+        },
+        "cpu2": {
+          "user": 2.26,
+          "nice": 0.0,
+          "system": 0.83,
+          "idle": 96.26,
+          "iowait": 0.47,
+          "irq": 0.0,
+          "softirq": 0.07,
+          "steal": 0.11,
+          "busy": 3.27
+        },
+        "cpu3": {
+          "user": 1.15,
+          "nice": 0.0,
+          "system": 0.86,
+          "idle": 97.74,
+          "iowait": 0.11,
+          "irq": 0.0,
+          "softirq": 0.07,
+          "steal": 0.07,
+          "busy": 2.16
+        }
+      },
+      "received_mbps": 884.7260647260799,
+      "retransmits": 378
+    },
+    {
+      "scenario": "direct",
+      "case": "p1-tx-1",
+      "started": "2026-11-29T17:08:30.261591+00:00",
+      "client": "ap",
+      "command": [
+        "iperf3",
+        "-c",
+        "192.168.77.1",
+        "-J",
+        "-t",
+        "20",
+        "-O",
+        "3",
+        "-P",
+        "1",
+        "--connect-timeout",
+        "5000"
+      ],
+      "ap_cpu": {
+        "cpu": {
+          "user": 2.89,
+          "nice": 0.0,
+          "system": 42.38,
+          "idle": 34.32,
+          "iowait": 0.0,
+          "irq": 0.0,
+          "softirq": 20.41,
+          "steal": 0.0,
+          "busy": 65.68
+        },
+        "cpu0": {
+          "user": 3.59,
+          "nice": 0.0,
+          "system": 8.32,
+          "idle": 59.48,
+          "iowait": 0.0,
+          "irq": 0.0,
+          "softirq": 28.62,
+          "steal": 0.0,
+          "busy": 40.52
+        },
+        "cpu1": {
+          "user": 2.2,
+          "nice": 0.0,
+          "system": 76.45,
+          "idle": 9.16,
+          "iowait": 0.0,
+          "irq": 0.0,
+          "softirq": 12.2,
+          "steal": 0.0,
+          "busy": 90.84
+        }
+      },
+      "vm_cpu": {
+        "cpu": {
+          "user": 1.35,
+          "nice": 0.0,
+          "system": 1.07,
+          "idle": 90.2,
+          "iowait": 0.18,
+          "irq": 0.0,
+          "softirq": 7.1,
+          "steal": 0.09,
+          "busy": 9.62
+        },
+        "cpu0": {
+          "user": 1.44,
+          "nice": 0.0,
+          "system": 0.9,
+          "idle": 76.65,
+          "iowait": 0.08,
+          "irq": 0.0,
+          "softirq": 20.73,
+          "steal": 0.2,
+          "busy": 23.27
+        },
+        "cpu1": {
+          "user": 0.87,
+          "nice": 0.0,
+          "system": 0.94,
+          "idle": 95.79,
+          "iowait": 0.0,
+          "irq": 0.0,
+          "softirq": 2.37,
+          "steal": 0.04,
+          "busy": 4.21
+        },
+        "cpu2": {
+          "user": 2.13,
+          "nice": 0.0,
+          "system": 1.08,
+          "idle": 94.02,
+          "iowait": 0.0,
+          "irq": 0.0,
+          "softirq": 2.69,
+          "steal": 0.07,
+          "busy": 5.98
+        },
+        "cpu3": {
+          "user": 0.99,
+          "nice": 0.0,
+          "system": 1.33,
+          "idle": 93.89,
+          "iowait": 0.65,
+          "irq": 0.0,
+          "softirq": 3.07,
+          "steal": 0.08,
+          "busy": 5.46
+        }
+      },
+      "received_mbps": 671.6592736690602,
+      "retransmits": 391
+    },
+    {
+      "scenario": "direct",
+      "case": "p1-tx-2",
+      "started": "2026-11-29T17:08:54.971863+00:00",
+      "client": "ap",
+      "command": [
+        "iperf3",
+        "-c",
+        "192.168.77.1",
+        "-J",
+        "-t",
+        "20",
+        "-O",
+        "3",
+        "-P",
+        "1",
+        "--connect-timeout",
+        "5000"
+      ],
+      "ap_cpu": {
+        "cpu": {
+          "user": 2.41,
+          "nice": 0.0,
+          "system": 42.86,
+          "idle": 35.68,
+          "iowait": 0.0,
+          "irq": 0.0,
+          "softirq": 19.05,
+          "steal": 0.0,
+          "busy": 64.32
+        },
+        "cpu0": {
+          "user": 2.74,
+          "nice": 0.0,
+          "system": 6.59,
+          "idle": 64.02,
+          "iowait": 0.0,
+          "irq": 0.0,
+          "softirq": 26.65,
+          "steal": 0.0,
+          "busy": 35.98
+        },
+        "cpu1": {
+          "user": 2.07,
+          "nice": 0.0,
+          "system": 79.14,
+          "idle": 7.35,
+          "iowait": 0.0,
+          "irq": 0.0,
+          "softirq": 11.44,
+          "steal": 0.0,
+          "busy": 92.65
+        }
+      },
+      "vm_cpu": {
+        "cpu": {
+          "user": 1.52,
+          "nice": 0.0,
+          "system": 1.17,
+          "idle": 89.51,
+          "iowait": 0.14,
+          "irq": 0.0,
+          "softirq": 7.58,
+          "steal": 0.09,
+          "busy": 10.35
+        },
+        "cpu0": {
+          "user": 0.75,
+          "nice": 0.0,
+          "system": 1.43,
+          "idle": 72.41,
+          "iowait": 0.52,
+          "irq": 0.0,
+          "softirq": 24.77,
+          "steal": 0.12,
+          "busy": 27.07
+        },
+        "cpu1": {
+          "user": 1.23,
+          "nice": 0.0,
+          "system": 1.45,
+          "idle": 94.04,
+          "iowait": 0.0,
+          "irq": 0.0,
+          "softirq": 3.24,
+          "steal": 0.04,
+          "busy": 5.96
+        },
+        "cpu2": {
+          "user": 0.98,
+          "nice": 0.0,
+          "system": 1.1,
+          "idle": 95.54,
+          "iowait": 0.08,
+          "irq": 0.0,
+          "softirq": 2.23,
+          "steal": 0.08,
+          "busy": 4.38
+        },
+        "cpu3": {
+          "user": 3.05,
+          "nice": 0.0,
+          "system": 0.71,
+          "idle": 95.06,
+          "iowait": 0.0,
+          "irq": 0.0,
+          "softirq": 1.08,
+          "steal": 0.11,
+          "busy": 4.94
+        }
+      },
+      "received_mbps": 679.3955230549892,
+      "retransmits": 256
+    },
+    {
+      "scenario": "direct",
+      "case": "p1-tx-3",
+      "started": "2026-11-29T17:09:19.680414+00:00",
+      "client": "ap",
+      "command": [
+        "iperf3",
+        "-c",
+        "192.168.77.1",
+        "-J",
+        "-t",
+        "20",
+        "-O",
+        "3",
+        "-P",
+        "1",
+        "--connect-timeout",
+        "5000"
+      ],
+      "ap_cpu": {
+        "cpu": {
+          "user": 2.03,
+          "nice": 0.0,
+          "system": 43.2,
+          "idle": 36.64,
+          "iowait": 0.0,
+          "irq": 0.0,
+          "softirq": 18.13,
+          "steal": 0.0,
+          "busy": 63.36
+        },
+        "cpu0": {
+          "user": 1.1,
+          "nice": 0.0,
+          "system": 10.34,
+          "idle": 63.11,
+          "iowait": 0.0,
+          "irq": 0.0,
+          "softirq": 25.45,
+          "steal": 0.0,
+          "busy": 36.89
+        },
+        "cpu1": {
+          "user": 2.95,
+          "nice": 0.0,
+          "system": 76.07,
+          "idle": 10.17,
+          "iowait": 0.0,
+          "irq": 0.0,
+          "softirq": 10.81,
+          "steal": 0.0,
+          "busy": 89.83
+        }
+      },
+      "vm_cpu": {
+        "cpu": {
+          "user": 1.4,
+          "nice": 0.0,
+          "system": 1.04,
+          "idle": 88.79,
+          "iowait": 0.16,
+          "irq": 0.0,
+          "softirq": 8.55,
+          "steal": 0.07,
+          "busy": 11.05
+        },
+        "cpu0": {
+          "user": 0.55,
+          "nice": 0.0,
+          "system": 2.21,
+          "idle": 64.81,
+          "iowait": 0.28,
+          "irq": 0.0,
+          "softirq": 31.99,
+          "steal": 0.16,
+          "busy": 34.91
+        },
+        "cpu1": {
+          "user": 2.56,
+          "nice": 0.0,
+          "system": 0.33,
+          "idle": 96.52,
+          "iowait": 0.15,
+          "irq": 0.0,
+          "softirq": 0.37,
+          "steal": 0.07,
+          "busy": 3.34
+        },
+        "cpu2": {
+          "user": 1.39,
+          "nice": 0.0,
+          "system": 0.66,
+          "idle": 96.74,
+          "iowait": 0.0,
+          "irq": 0.0,
+          "softirq": 1.13,
+          "steal": 0.07,
+          "busy": 3.26
+        },
+        "cpu3": {
+          "user": 1.02,
+          "nice": 0.0,
+          "system": 1.02,
+          "idle": 95.72,
+          "iowait": 0.23,
+          "irq": 0.0,
+          "softirq": 2.01,
+          "steal": 0.0,
+          "busy": 4.05
+        }
+      },
+      "received_mbps": 681.338517604574,
+      "retransmits": 264
+    },
+    {
+      "scenario": "direct",
+      "case": "p4-rx-1",
+      "started": "2026-11-29T17:12:12.796417+00:00",
+      "client": "ap",
+      "command": [
+        "iperf3",
+        "-c",
+        "192.168.77.1",
+        "-J",
+        "-t",
+        "20",
+        "-O",
+        "3",
+        "-P",
+        "4",
+        "--connect-timeout",
+        "5000",
+        "-R",
+        "--rcv-timeout",
+        "30000"
+      ],
+      "ap_cpu": {
+        "cpu": {
+          "user": 3.14,
+          "nice": 0.0,
+          "system": 41.44,
+          "idle": 3.37,
+          "iowait": 0.0,
+          "irq": 0.0,
+          "softirq": 52.04,
+          "steal": 0.0,
+          "busy": 96.63
+        },
+        "cpu0": {
+          "user": 1.85,
+          "nice": 0.0,
+          "system": 1.1,
+          "idle": 1.18,
+          "iowait": 0.0,
+          "irq": 0.0,
+          "softirq": 95.87,
+          "steal": 0.0,
+          "busy": 98.82
+        },
+        "cpu1": {
+          "user": 4.43,
+          "nice": 0.0,
+          "system": 81.79,
+          "idle": 5.56,
+          "iowait": 0.0,
+          "irq": 0.0,
+          "softirq": 8.22,
+          "steal": 0.0,
+          "busy": 94.44
+        }
+      },
+      "vm_cpu": {
+        "cpu": {
+          "user": 1.33,
+          "nice": 0.0,
+          "system": 0.61,
+          "idle": 80.73,
+          "iowait": 0.18,
+          "irq": 0.0,
+          "softirq": 17.01,
+          "steal": 0.14,
+          "busy": 19.09
+        },
+        "cpu0": {
+          "user": 0.12,
+          "nice": 0.0,
+          "system": 0.2,
+          "idle": 26.75,
+          "iowait": 0.0,
+          "irq": 0.0,
+          "softirq": 72.77,
+          "steal": 0.16,
+          "busy": 73.25
+        },
+        "cpu1": {
+          "user": 1.62,
+          "nice": 0.0,
+          "system": 0.72,
+          "idle": 96.69,
+          "iowait": 0.61,
+          "irq": 0.0,
+          "softirq": 0.29,
+          "steal": 0.07,
+          "busy": 2.7
+        },
+        "cpu2": {
+          "user": 2.79,
+          "nice": 0.0,
+          "system": 0.37,
+          "idle": 96.47,
+          "iowait": 0.0,
+          "irq": 0.0,
+          "softirq": 0.15,
+          "steal": 0.22,
+          "busy": 3.53
+        },
+        "cpu3": {
+          "user": 0.71,
+          "nice": 0.0,
+          "system": 1.07,
+          "idle": 97.69,
+          "iowait": 0.07,
+          "irq": 0.0,
+          "softirq": 0.39,
+          "steal": 0.07,
+          "busy": 2.24
+        }
+      },
+      "received_mbps": 802.9279245624731,
+      "retransmits": 380
+    },
+    {
+      "scenario": "direct",
+      "case": "p4-rx-2",
+      "started": "2026-11-29T17:12:37.537098+00:00",
+      "client": "ap",
+      "command": [
+        "iperf3",
+        "-c",
+        "192.168.77.1",
+        "-J",
+        "-t",
+        "20",
+        "-O",
+        "3",
+        "-P",
+        "4",
+        "--connect-timeout",
+        "5000",
+        "-R",
+        "--rcv-timeout",
+        "30000"
+      ],
+      "ap_cpu": {
+        "cpu": {
+          "user": 3.96,
+          "nice": 0.0,
+          "system": 40.45,
+          "idle": 3.67,
+          "iowait": 0.0,
+          "irq": 0.0,
+          "softirq": 51.92,
+          "steal": 0.0,
+          "busy": 96.33
+        },
+        "cpu0": {
+          "user": 1.69,
+          "nice": 0.0,
+          "system": 1.48,
+          "idle": 1.64,
+          "iowait": 0.0,
+          "irq": 0.0,
+          "softirq": 95.19,
+          "steal": 0.0,
+          "busy": 98.36
+        },
+        "cpu1": {
+          "user": 6.24,
+          "nice": 0.0,
+          "system": 79.43,
+          "idle": 5.69,
+          "iowait": 0.0,
+          "irq": 0.0,
+          "softirq": 8.64,
+          "steal": 0.0,
+          "busy": 94.31
+        }
+      },
+      "vm_cpu": {
+        "cpu": {
+          "user": 1.38,
+          "nice": 0.0,
+          "system": 0.52,
+          "idle": 81.31,
+          "iowait": 0.17,
+          "irq": 0.0,
+          "softirq": 16.54,
+          "steal": 0.07,
+          "busy": 18.52
+        },
+        "cpu0": {
+          "user": 0.16,
+          "nice": 0.0,
+          "system": 0.08,
+          "idle": 28.6,
+          "iowait": 0.0,
+          "irq": 0.0,
+          "softirq": 71.0,
+          "steal": 0.16,
+          "busy": 71.4
+        },
+        "cpu1": {
+          "user": 2.26,
+          "nice": 0.0,
+          "system": 0.4,
+          "idle": 96.87,
+          "iowait": 0.25,
+          "irq": 0.0,
+          "softirq": 0.15,
+          "steal": 0.07,
+          "busy": 2.87
+        },
+        "cpu2": {
+          "user": 1.88,
+          "nice": 0.0,
+          "system": 0.94,
+          "idle": 96.82,
+          "iowait": 0.11,
+          "irq": 0.0,
+          "softirq": 0.22,
+          "steal": 0.04,
+          "busy": 3.07
+        },
+        "cpu3": {
+          "user": 1.12,
+          "nice": 0.0,
+          "system": 0.67,
+          "idle": 97.75,
+          "iowait": 0.28,
+          "irq": 0.0,
+          "softirq": 0.14,
+          "steal": 0.04,
+          "busy": 1.97
+        }
+      },
+      "received_mbps": 779.1054075682806,
+      "retransmits": 313
+    },
+    {
+      "scenario": "direct",
+      "case": "p4-rx-3",
+      "started": "2026-11-29T17:13:02.286354+00:00",
+      "client": "ap",
+      "command": [
+        "iperf3",
+        "-c",
+        "192.168.77.1",
+        "-J",
+        "-t",
+        "20",
+        "-O",
+        "3",
+        "-P",
+        "4",
+        "--connect-timeout",
+        "5000",
+        "-R",
+        "--rcv-timeout",
+        "30000"
+      ],
+      "ap_cpu": {
+        "cpu": {
+          "user": 3.14,
+          "nice": 0.0,
+          "system": 40.26,
+          "idle": 3.67,
+          "iowait": 0.0,
+          "irq": 0.0,
+          "softirq": 52.93,
+          "steal": 0.0,
+          "busy": 96.33
+        },
+        "cpu0": {
+          "user": 1.48,
+          "nice": 0.0,
+          "system": 1.31,
+          "idle": 1.52,
+          "iowait": 0.0,
+          "irq": 0.0,
+          "softirq": 95.7,
+          "steal": 0.0,
+          "busy": 98.48
+        },
+        "cpu1": {
+          "user": 4.81,
+          "nice": 0.0,
+          "system": 79.22,
+          "idle": 5.82,
+          "iowait": 0.0,
+          "irq": 0.0,
+          "softirq": 10.16,
+          "steal": 0.0,
+          "busy": 94.18
+        }
+      },
+      "vm_cpu": {
+        "cpu": {
+          "user": 1.38,
+          "nice": 0.0,
+          "system": 0.57,
+          "idle": 81.0,
+          "iowait": 0.18,
+          "irq": 0.0,
+          "softirq": 16.75,
+          "steal": 0.12,
+          "busy": 18.82
+        },
+        "cpu0": {
+          "user": 0.04,
+          "nice": 0.0,
+          "system": 0.08,
+          "idle": 27.98,
+          "iowait": 0.0,
+          "irq": 0.0,
+          "softirq": 71.74,
+          "steal": 0.16,
+          "busy": 72.02
+        },
+        "cpu1": {
+          "user": 3.24,
+          "nice": 0.0,
+          "system": 0.4,
+          "idle": 96.07,
+          "iowait": 0.0,
+          "irq": 0.0,
+          "softirq": 0.18,
+          "steal": 0.11,
+          "busy": 3.93
+        },
+        "cpu2": {
+          "user": 0.62,
+          "nice": 0.0,
+          "system": 0.91,
+          "idle": 97.92,
+          "iowait": 0.04,
+          "irq": 0.0,
+          "softirq": 0.33,
+          "steal": 0.18,
+          "busy": 2.04
+        },
+        "cpu3": {
+          "user": 1.41,
+          "nice": 0.0,
+          "system": 0.85,
+          "idle": 96.89,
+          "iowait": 0.67,
+          "irq": 0.0,
+          "softirq": 0.14,
+          "steal": 0.04,
+          "busy": 2.44
+        }
+      },
+      "received_mbps": 773.2334739857948,
+      "retransmits": 302
+    },
+    {
+      "scenario": "direct",
+      "case": "p4-tx-1",
+      "started": "2026-11-29T17:10:58.550096+00:00",
+      "client": "ap",
+      "command": [
+        "iperf3",
+        "-c",
+        "192.168.77.1",
+        "-J",
+        "-t",
+        "20",
+        "-O",
+        "3",
+        "-P",
+        "4",
+        "--connect-timeout",
+        "5000"
+      ],
+      "ap_cpu": {
+        "cpu": {
+          "user": 2.49,
+          "nice": 0.0,
+          "system": 53.81,
+          "idle": 3.37,
+          "iowait": 0.0,
+          "irq": 0.0,
+          "softirq": 40.33,
+          "steal": 0.0,
+          "busy": 96.63
+        },
+        "cpu0": {
+          "user": 2.06,
+          "nice": 0.0,
+          "system": 36.41,
+          "idle": 1.69,
+          "iowait": 0.0,
+          "irq": 0.0,
+          "softirq": 59.84,
+          "steal": 0.0,
+          "busy": 98.31
+        },
+        "cpu1": {
+          "user": 2.91,
+          "nice": 0.0,
+          "system": 71.22,
+          "idle": 5.06,
+          "iowait": 0.0,
+          "irq": 0.0,
+          "softirq": 20.82,
+          "steal": 0.0,
+          "busy": 94.94
+        }
+      },
+      "vm_cpu": {
+        "cpu": {
+          "user": 1.18,
+          "nice": 0.0,
+          "system": 1.25,
+          "idle": 86.83,
+          "iowait": 0.15,
+          "irq": 0.0,
+          "softirq": 10.5,
+          "steal": 0.09,
+          "busy": 13.02
+        },
+        "cpu0": {
+          "user": 1.3,
+          "nice": 0.0,
+          "system": 1.22,
+          "idle": 68.46,
+          "iowait": 0.04,
+          "irq": 0.0,
+          "softirq": 28.91,
+          "steal": 0.08,
+          "busy": 31.5
+        },
+        "cpu1": {
+          "user": 1.06,
+          "nice": 0.0,
+          "system": 1.43,
+          "idle": 91.32,
+          "iowait": 0.0,
+          "irq": 0.0,
+          "softirq": 6.04,
+          "steal": 0.15,
+          "busy": 8.68
+        },
+        "cpu2": {
+          "user": 1.17,
+          "nice": 0.0,
+          "system": 1.32,
+          "idle": 91.42,
+          "iowait": 0.34,
+          "irq": 0.0,
+          "softirq": 5.72,
+          "steal": 0.04,
+          "busy": 8.24
+        },
+        "cpu3": {
+          "user": 1.18,
+          "nice": 0.0,
+          "system": 1.04,
+          "idle": 95.27,
+          "iowait": 0.18,
+          "irq": 0.0,
+          "softirq": 2.29,
+          "steal": 0.04,
+          "busy": 4.55
+        }
+      },
+      "received_mbps": 779.7373487697025,
+      "retransmits": 378
+    },
+    {
+      "scenario": "direct",
+      "case": "p4-tx-2",
+      "started": "2026-11-29T17:11:23.298522+00:00",
+      "client": "ap",
+      "command": [
+        "iperf3",
+        "-c",
+        "192.168.77.1",
+        "-J",
+        "-t",
+        "20",
+        "-O",
+        "3",
+        "-P",
+        "4",
+        "--connect-timeout",
+        "5000"
+      ],
+      "ap_cpu": {
+        "cpu": {
+          "user": 2.63,
+          "nice": 0.0,
+          "system": 62.09,
+          "idle": 2.59,
+          "iowait": 0.0,
+          "irq": 0.0,
+          "softirq": 32.68,
+          "steal": 0.0,
+          "busy": 97.41
+        },
+        "cpu0": {
+          "user": 2.7,
+          "nice": 0.0,
+          "system": 50.74,
+          "idle": 0.88,
+          "iowait": 0.0,
+          "irq": 0.0,
+          "softirq": 45.68,
+          "steal": 0.0,
+          "busy": 99.12
+        },
+        "cpu1": {
+          "user": 2.57,
+          "nice": 0.0,
+          "system": 73.45,
+          "idle": 4.3,
+          "iowait": 0.0,
+          "irq": 0.0,
+          "softirq": 19.68,
+          "steal": 0.0,
+          "busy": 95.7
+        }
+      },
+      "vm_cpu": {
+        "cpu": {
+          "user": 1.28,
+          "nice": 0.0,
+          "system": 1.42,
+          "idle": 86.41,
+          "iowait": 0.23,
+          "irq": 0.0,
+          "softirq": 10.59,
+          "steal": 0.08,
+          "busy": 13.37
+        },
+        "cpu0": {
+          "user": 0.48,
+          "nice": 0.0,
+          "system": 3.49,
+          "idle": 57.53,
+          "iowait": 0.0,
+          "irq": 0.0,
+          "softirq": 38.34,
+          "steal": 0.16,
+          "busy": 42.47
+        },
+        "cpu1": {
+          "user": 1.01,
+          "nice": 0.0,
+          "system": 0.6,
+          "idle": 95.94,
+          "iowait": 0.0,
+          "irq": 0.0,
+          "softirq": 2.38,
+          "steal": 0.07,
+          "busy": 4.06
+        },
+        "cpu2": {
+          "user": 0.7,
+          "nice": 0.0,
+          "system": 1.29,
+          "idle": 94.17,
+          "iowait": 0.81,
+          "irq": 0.0,
+          "softirq": 2.99,
+          "steal": 0.04,
+          "busy": 5.02
+        },
+        "cpu3": {
+          "user": 2.82,
+          "nice": 0.0,
+          "system": 0.45,
+          "idle": 95.92,
+          "iowait": 0.07,
+          "irq": 0.0,
+          "softirq": 0.67,
+          "steal": 0.07,
+          "busy": 4.01
+        }
+      },
+      "received_mbps": 834.2088390660572,
+      "retransmits": 490
+    },
+    {
+      "scenario": "direct",
+      "case": "p4-tx-3",
+      "started": "2026-11-29T17:11:48.050643+00:00",
+      "client": "ap",
+      "command": [
+        "iperf3",
+        "-c",
+        "192.168.77.1",
+        "-J",
+        "-t",
+        "20",
+        "-O",
+        "3",
+        "-P",
+        "4",
+        "--connect-timeout",
+        "5000"
+      ],
+      "ap_cpu": {
+        "cpu": {
+          "user": 3.04,
+          "nice": 0.0,
+          "system": 59.91,
+          "idle": 3.69,
+          "iowait": 0.0,
+          "irq": 0.0,
+          "softirq": 33.37,
+          "steal": 0.0,
+          "busy": 96.31
+        },
+        "cpu0": {
+          "user": 2.95,
+          "nice": 0.0,
+          "system": 47.51,
+          "idle": 1.52,
+          "iowait": 0.0,
+          "irq": 0.0,
+          "softirq": 48.02,
+          "steal": 0.0,
+          "busy": 98.48
+        },
+        "cpu1": {
+          "user": 3.12,
+          "nice": 0.0,
+          "system": 72.3,
+          "idle": 5.86,
+          "iowait": 0.0,
+          "irq": 0.0,
+          "softirq": 18.72,
+          "steal": 0.0,
+          "busy": 94.14
+        }
+      },
+      "vm_cpu": {
+        "cpu": {
+          "user": 1.54,
+          "nice": 0.0,
+          "system": 1.36,
+          "idle": 86.17,
+          "iowait": 0.19,
+          "irq": 0.0,
+          "softirq": 10.66,
+          "steal": 0.08,
+          "busy": 13.65
+        },
+        "cpu0": {
+          "user": 1.23,
+          "nice": 0.0,
+          "system": 2.67,
+          "idle": 59.37,
+          "iowait": 0.0,
+          "irq": 0.0,
+          "softirq": 36.53,
+          "steal": 0.2,
+          "busy": 40.63
+        },
+        "cpu1": {
+          "user": 1.99,
+          "nice": 0.0,
+          "system": 0.77,
+          "idle": 94.61,
+          "iowait": 0.0,
+          "irq": 0.0,
+          "softirq": 2.55,
+          "steal": 0.07,
+          "busy": 5.39
+        },
+        "cpu2": {
+          "user": 1.41,
+          "nice": 0.0,
+          "system": 1.26,
+          "idle": 93.49,
+          "iowait": 0.7,
+          "irq": 0.0,
+          "softirq": 3.11,
+          "steal": 0.04,
+          "busy": 5.81
+        },
+        "cpu3": {
+          "user": 1.59,
+          "nice": 0.0,
+          "system": 0.85,
+          "idle": 95.2,
+          "iowait": 0.0,
+          "irq": 0.0,
+          "softirq": 2.29,
+          "steal": 0.07,
+          "busy": 4.8
+        }
+      },
+      "received_mbps": 783.8291832301785,
+      "retransmits": 1053
+    },
+    {
+      "scenario": "mss1318",
+      "case": "p1-rx-1",
+      "started": "2026-11-29T17:14:41.600906+00:00",
+      "client": "ap",
+      "command": [
+        "iperf3",
+        "-c",
+        "192.168.77.1",
+        "-J",
+        "-t",
+        "20",
+        "-O",
+        "3",
+        "-P",
+        "1",
+        "--connect-timeout",
+        "5000",
+        "-M",
+        "1318",
+        "-R",
+        "--rcv-timeout",
+        "30000"
+      ],
+      "ap_cpu": {
+        "cpu": {
+          "user": 2.81,
+          "nice": 0.0,
+          "system": 42.27,
+          "idle": 3.4,
+          "iowait": 0.0,
+          "irq": 0.0,
+          "softirq": 51.52,
+          "steal": 0.0,
+          "busy": 96.6
+        },
+        "cpu0": {
+          "user": 1.27,
+          "nice": 0.0,
+          "system": 1.31,
+          "idle": 3.12,
+          "iowait": 0.0,
+          "irq": 0.0,
+          "softirq": 94.3,
+          "steal": 0.0,
+          "busy": 96.88
+        },
+        "cpu1": {
+          "user": 4.35,
+          "nice": 0.0,
+          "system": 83.23,
+          "idle": 3.67,
+          "iowait": 0.0,
+          "irq": 0.0,
+          "softirq": 8.74,
+          "steal": 0.0,
+          "busy": 96.33
+        }
+      },
+      "vm_cpu": {
+        "cpu": {
+          "user": 1.34,
+          "nice": 0.0,
+          "system": 0.52,
+          "idle": 79.62,
+          "iowait": 0.19,
+          "irq": 0.0,
+          "softirq": 18.22,
+          "steal": 0.12,
+          "busy": 20.2
+        },
+        "cpu0": {
+          "user": 0.29,
+          "nice": 0.0,
+          "system": 0.16,
+          "idle": 19.46,
+          "iowait": 0.0,
+          "irq": 0.0,
+          "softirq": 79.97,
+          "steal": 0.12,
+          "busy": 80.54
+        },
+        "cpu1": {
+          "user": 1.47,
+          "nice": 0.0,
+          "system": 0.82,
+          "idle": 96.74,
+          "iowait": 0.72,
+          "irq": 0.0,
+          "softirq": 0.21,
+          "steal": 0.04,
+          "busy": 2.54
+        },
+        "cpu2": {
+          "user": 1.52,
+          "nice": 0.0,
+          "system": 0.58,
+          "idle": 97.62,
+          "iowait": 0.0,
+          "irq": 0.0,
+          "softirq": 0.14,
+          "steal": 0.14,
+          "busy": 2.38
+        },
+        "cpu3": {
+          "user": 2.02,
+          "nice": 0.0,
+          "system": 0.47,
+          "idle": 97.3,
+          "iowait": 0.04,
+          "irq": 0.0,
+          "softirq": 0.04,
+          "steal": 0.14,
+          "busy": 2.66
+        }
+      },
+      "received_mbps": 834.9051406631239,
+      "retransmits": 777
+    },
+    {
+      "scenario": "mss1318",
+      "case": "p1-rx-2",
+      "started": "2026-11-29T17:15:06.301369+00:00",
+      "client": "ap",
+      "command": [
+        "iperf3",
+        "-c",
+        "192.168.77.1",
+        "-J",
+        "-t",
+        "20",
+        "-O",
+        "3",
+        "-P",
+        "1",
+        "--connect-timeout",
+        "5000",
+        "-M",
+        "1318",
+        "-R",
+        "--rcv-timeout",
+        "30000"
+      ],
+      "ap_cpu": {
+        "cpu": {
+          "user": 2.05,
+          "nice": 0.0,
+          "system": 41.58,
+          "idle": 6.06,
+          "iowait": 0.0,
+          "irq": 0.0,
+          "softirq": 50.32,
+          "steal": 0.0,
+          "busy": 93.94
+        },
+        "cpu0": {
+          "user": 2.32,
+          "nice": 0.0,
+          "system": 1.73,
+          "idle": 3.12,
+          "iowait": 0.0,
+          "irq": 0.0,
+          "softirq": 92.82,
+          "steal": 0.0,
+          "busy": 96.88
+        },
+        "cpu1": {
+          "user": 1.77,
+          "nice": 0.0,
+          "system": 81.42,
+          "idle": 8.99,
+          "iowait": 0.0,
+          "irq": 0.0,
+          "softirq": 7.81,
+          "steal": 0.0,
+          "busy": 91.01
+        }
+      },
+      "vm_cpu": {
+        "cpu": {
+          "user": 1.63,
+          "nice": 0.0,
+          "system": 0.5,
+          "idle": 79.5,
+          "iowait": 0.19,
+          "irq": 0.0,
+          "softirq": 18.12,
+          "steal": 0.06,
+          "busy": 20.31
+        },
+        "cpu0": {
+          "user": 0.33,
+          "nice": 0.0,
+          "system": 0.12,
+          "idle": 19.47,
+          "iowait": 0.0,
+          "irq": 0.0,
+          "softirq": 79.92,
+          "steal": 0.16,
+          "busy": 80.53
+        },
+        "cpu1": {
+          "user": 1.3,
+          "nice": 0.0,
+          "system": 0.63,
+          "idle": 97.44,
+          "iowait": 0.42,
+          "irq": 0.0,
+          "softirq": 0.14,
+          "steal": 0.07,
+          "busy": 2.14
+        },
+        "cpu2": {
+          "user": 1.85,
+          "nice": 0.0,
+          "system": 0.54,
+          "idle": 97.5,
+          "iowait": 0.0,
+          "irq": 0.0,
+          "softirq": 0.11,
+          "steal": 0.0,
+          "busy": 2.5
+        },
+        "cpu3": {
+          "user": 2.83,
+          "nice": 0.0,
+          "system": 0.69,
+          "idle": 96.08,
+          "iowait": 0.29,
+          "irq": 0.0,
+          "softirq": 0.07,
+          "steal": 0.04,
+          "busy": 3.63
+        }
+      },
+      "received_mbps": 802.6473883090532,
+      "retransmits": 797
+    },
+    {
+      "scenario": "mss1318",
+      "case": "p1-rx-3",
+      "started": "2026-11-29T17:15:31.015031+00:00",
+      "client": "ap",
+      "command": [
+        "iperf3",
+        "-c",
+        "192.168.77.1",
+        "-J",
+        "-t",
+        "20",
+        "-O",
+        "3",
+        "-P",
+        "1",
+        "--connect-timeout",
+        "5000",
+        "-M",
+        "1318",
+        "-R",
+        "--rcv-timeout",
+        "30000"
+      ],
+      "ap_cpu": {
+        "cpu": {
+          "user": 3.0,
+          "nice": 0.0,
+          "system": 40.54,
+          "idle": 5.93,
+          "iowait": 0.0,
+          "irq": 0.0,
+          "softirq": 50.53,
+          "steal": 0.0,
+          "busy": 94.07
+        },
+        "cpu0": {
+          "user": 1.56,
+          "nice": 0.0,
+          "system": 3.67,
+          "idle": 2.2,
+          "iowait": 0.0,
+          "irq": 0.0,
+          "softirq": 92.57,
+          "steal": 0.0,
+          "busy": 97.8
+        },
+        "cpu1": {
+          "user": 4.43,
+          "nice": 0.0,
+          "system": 77.41,
+          "idle": 9.67,
+          "iowait": 0.0,
+          "irq": 0.0,
+          "softirq": 8.49,
+          "steal": 0.0,
+          "busy": 90.33
+        }
+      },
+      "vm_cpu": {
+        "cpu": {
+          "user": 1.52,
+          "nice": 0.0,
+          "system": 0.48,
+          "idle": 80.0,
+          "iowait": 0.15,
+          "irq": 0.0,
+          "softirq": 17.77,
+          "steal": 0.08,
+          "busy": 19.85
+        },
+        "cpu0": {
+          "user": 0.12,
+          "nice": 0.0,
+          "system": 0.08,
+          "idle": 21.25,
+          "iowait": 0.0,
+          "irq": 0.0,
+          "softirq": 78.38,
+          "steal": 0.16,
+          "busy": 78.75
+        },
+        "cpu1": {
+          "user": 2.46,
+          "nice": 0.0,
+          "system": 0.5,
+          "idle": 96.58,
+          "iowait": 0.21,
+          "irq": 0.0,
+          "softirq": 0.21,
+          "steal": 0.04,
+          "busy": 3.21
+        },
+        "cpu2": {
+          "user": 2.22,
+          "nice": 0.0,
+          "system": 0.7,
+          "idle": 96.72,
+          "iowait": 0.0,
+          "irq": 0.0,
+          "softirq": 0.28,
+          "steal": 0.07,
+          "busy": 3.28
+        },
+        "cpu3": {
+          "user": 1.12,
+          "nice": 0.0,
+          "system": 0.54,
+          "idle": 97.8,
+          "iowait": 0.36,
+          "irq": 0.0,
+          "softirq": 0.14,
+          "steal": 0.04,
+          "busy": 1.84
+        }
+      },
+      "received_mbps": 815.4975756654826,
+      "retransmits": 438
+    },
+    {
+      "scenario": "mss1318",
+      "case": "p1-tx-1",
+      "started": "2026-11-29T17:13:27.431392+00:00",
+      "client": "ap",
+      "command": [
+        "iperf3",
+        "-c",
+        "192.168.77.1",
+        "-J",
+        "-t",
+        "20",
+        "-O",
+        "3",
+        "-P",
+        "1",
+        "--connect-timeout",
+        "5000",
+        "-M",
+        "1318"
+      ],
+      "ap_cpu": {
+        "cpu": {
+          "user": 2.09,
+          "nice": 0.0,
+          "system": 43.79,
+          "idle": 35.71,
+          "iowait": 0.0,
+          "irq": 0.0,
+          "softirq": 18.4,
+          "steal": 0.0,
+          "busy": 64.29
+        },
+        "cpu0": {
+          "user": 1.98,
+          "nice": 0.0,
+          "system": 1.77,
+          "idle": 70.16,
+          "iowait": 0.0,
+          "irq": 0.0,
+          "softirq": 26.09,
+          "steal": 0.0,
+          "busy": 29.84
+        },
+        "cpu1": {
+          "user": 2.2,
+          "nice": 0.0,
+          "system": 85.82,
+          "idle": 1.27,
+          "iowait": 0.0,
+          "irq": 0.0,
+          "softirq": 10.72,
+          "steal": 0.0,
+          "busy": 98.73
+        }
+      },
+      "vm_cpu": {
+        "cpu": {
+          "user": 1.74,
+          "nice": 0.0,
+          "system": 1.18,
+          "idle": 88.86,
+          "iowait": 0.14,
+          "irq": 0.0,
+          "softirq": 7.97,
+          "steal": 0.1,
+          "busy": 10.99
+        },
+        "cpu0": {
+          "user": 0.64,
+          "nice": 0.0,
+          "system": 1.29,
+          "idle": 72.96,
+          "iowait": 0.08,
+          "irq": 0.0,
+          "softirq": 24.87,
+          "steal": 0.16,
+          "busy": 26.96
+        },
+        "cpu1": {
+          "user": 1.57,
+          "nice": 0.0,
+          "system": 1.12,
+          "idle": 94.42,
+          "iowait": 0.3,
+          "irq": 0.0,
+          "softirq": 2.55,
+          "steal": 0.04,
+          "busy": 5.28
+        },
+        "cpu2": {
+          "user": 2.59,
+          "nice": 0.0,
+          "system": 1.04,
+          "idle": 94.29,
+          "iowait": 0.11,
+          "irq": 0.0,
+          "softirq": 1.85,
+          "steal": 0.11,
+          "busy": 5.59
+        },
+        "cpu3": {
+          "user": 2.06,
+          "nice": 0.0,
+          "system": 1.31,
+          "idle": 92.56,
+          "iowait": 0.11,
+          "irq": 0.0,
+          "softirq": 3.85,
+          "steal": 0.11,
+          "busy": 7.33
+        }
+      },
+      "received_mbps": 612.6369487507973,
+      "retransmits": 200
+    },
+    {
+      "scenario": "mss1318",
+      "case": "p1-tx-2",
+      "started": "2026-11-29T17:13:52.188502+00:00",
+      "client": "ap",
+      "command": [
+        "iperf3",
+        "-c",
+        "192.168.77.1",
+        "-J",
+        "-t",
+        "20",
+        "-O",
+        "3",
+        "-P",
+        "1",
+        "--connect-timeout",
+        "5000",
+        "-M",
+        "1318"
+      ],
+      "ap_cpu": {
+        "cpu": {
+          "user": 2.2,
+          "nice": 0.0,
+          "system": 42.74,
+          "idle": 36.95,
+          "iowait": 0.0,
+          "irq": 0.0,
+          "softirq": 18.12,
+          "steal": 0.0,
+          "busy": 63.05
+        },
+        "cpu0": {
+          "user": 2.53,
+          "nice": 0.0,
+          "system": 17.06,
+          "idle": 54.01,
+          "iowait": 0.0,
+          "irq": 0.0,
+          "softirq": 26.39,
+          "steal": 0.0,
+          "busy": 45.99
+        },
+        "cpu1": {
+          "user": 1.86,
+          "nice": 0.0,
+          "system": 68.41,
+          "idle": 19.89,
+          "iowait": 0.0,
+          "irq": 0.0,
+          "softirq": 9.84,
+          "steal": 0.0,
+          "busy": 80.11
+        }
+      },
+      "vm_cpu": {
+        "cpu": {
+          "user": 1.37,
+          "nice": 0.0,
+          "system": 0.99,
+          "idle": 90.78,
+          "iowait": 0.19,
+          "irq": 0.0,
+          "softirq": 6.59,
+          "steal": 0.08,
+          "busy": 9.03
+        },
+        "cpu0": {
+          "user": 0.97,
+          "nice": 0.0,
+          "system": 0.48,
+          "idle": 82.18,
+          "iowait": 0.0,
+          "irq": 0.0,
+          "softirq": 16.2,
+          "steal": 0.16,
+          "busy": 17.82
+        },
+        "cpu1": {
+          "user": 1.7,
+          "nice": 0.0,
+          "system": 0.65,
+          "idle": 95.55,
+          "iowait": 0.69,
+          "irq": 0.0,
+          "softirq": 1.34,
+          "steal": 0.07,
+          "busy": 3.77
+        },
+        "cpu2": {
+          "user": 0.93,
+          "nice": 0.0,
+          "system": 1.78,
+          "idle": 90.65,
+          "iowait": 0.04,
+          "irq": 0.0,
+          "softirq": 6.57,
+          "steal": 0.04,
+          "busy": 9.32
+        },
+        "cpu3": {
+          "user": 1.78,
+          "nice": 0.0,
+          "system": 1.06,
+          "idle": 94.09,
+          "iowait": 0.0,
+          "irq": 0.0,
+          "softirq": 3.03,
+          "steal": 0.04,
+          "busy": 5.91
+        }
+      },
+      "received_mbps": 601.7939538654704,
+      "retransmits": 351
+    },
+    {
+      "scenario": "mss1318",
+      "case": "p1-tx-3",
+      "started": "2026-11-29T17:14:16.900057+00:00",
+      "client": "ap",
+      "command": [
+        "iperf3",
+        "-c",
+        "192.168.77.1",
+        "-J",
+        "-t",
+        "20",
+        "-O",
+        "3",
+        "-P",
+        "1",
+        "--connect-timeout",
+        "5000",
+        "-M",
+        "1318"
+      ],
+      "ap_cpu": {
+        "cpu": {
+          "user": 1.9,
+          "nice": 0.0,
+          "system": 44.34,
+          "idle": 35.75,
+          "iowait": 0.0,
+          "irq": 0.0,
+          "softirq": 18.01,
+          "steal": 0.0,
+          "busy": 64.25
+        },
+        "cpu0": {
+          "user": 2.32,
+          "nice": 0.0,
+          "system": 2.45,
+          "idle": 69.81,
+          "iowait": 0.0,
+          "irq": 0.0,
+          "softirq": 25.42,
+          "steal": 0.0,
+          "busy": 30.19
+        },
+        "cpu1": {
+          "user": 1.48,
+          "nice": 0.0,
+          "system": 86.23,
+          "idle": 1.69,
+          "iowait": 0.0,
+          "irq": 0.0,
+          "softirq": 10.6,
+          "steal": 0.0,
+          "busy": 98.31
+        }
+      },
+      "vm_cpu": {
+        "cpu": {
+          "user": 1.28,
+          "nice": 0.0,
+          "system": 1.16,
+          "idle": 90.07,
+          "iowait": 0.21,
+          "irq": 0.0,
+          "softirq": 7.22,
+          "steal": 0.07,
+          "busy": 9.72
+        },
+        "cpu0": {
+          "user": 0.48,
+          "nice": 0.0,
+          "system": 0.92,
+          "idle": 77.59,
+          "iowait": 0.04,
+          "irq": 0.0,
+          "softirq": 20.85,
+          "steal": 0.12,
+          "busy": 22.37
+        },
+        "cpu1": {
+          "user": 2.65,
+          "nice": 0.0,
+          "system": 0.83,
+          "idle": 94.82,
+          "iowait": 0.15,
+          "irq": 0.0,
+          "softirq": 1.51,
+          "steal": 0.04,
+          "busy": 5.03
+        },
+        "cpu2": {
+          "user": 1.19,
+          "nice": 0.0,
+          "system": 2.03,
+          "idle": 90.13,
+          "iowait": 0.54,
+          "irq": 0.0,
+          "softirq": 6.08,
+          "steal": 0.04,
+          "busy": 9.33
+        },
+        "cpu3": {
+          "user": 0.74,
+          "nice": 0.0,
+          "system": 0.81,
+          "idle": 96.95,
+          "iowait": 0.07,
+          "irq": 0.0,
+          "softirq": 1.4,
+          "steal": 0.04,
+          "busy": 2.98
+        }
+      },
+      "received_mbps": 607.3783825131773,
+      "retransmits": 383
+    }
+  ],
+  "functional_checks": {
+    "ipv6_tcp_ipv4_ipv6_udp": "passed",
+    "ram_round_trip_bytes": 8388608,
+    "ram_round_trip_sha256": "5ff96e59ec43824b0751d38394990d6a15c3e5fd04bcd629a56871b22138c5e4",
+    "coalescing_ping_avg_ms": {
+      "rx_usecs_0": 0.388,
+      "rx_usecs_1000": 1.423
+    },
+    "coalescing_defaults_restored": true,
+    "stress_stages_completed": 8,
+    "stress_no_buffer_counter": 1469093,
+    "stress_fault": 0,
+    "stress_tx_pending": 0,
+    "link_cycles_nic": "passed",
+    "link_cycles_upper_tunnel": "failed; pre-existing userspace device-lifecycle issue, outside this driver",
+    "synthetic_eqcr": {
+      "hold_ms": 500,
+      "first_tso_segment": "recovered",
+      "mid_tso_segment": "recovered; fallback worker observed",
+      "stop_during_hold": "link down at 126.935 s within hold started at 126.819 s",
+      "final_bql_inflight": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "final_tx_pending": 0,
+      "fault": 0,
+      "natural_saturation_observed": false
+    }
+  }
+}

@@ -48,7 +48,8 @@
 #define TXQ_ALLOC_SIZE (TXQ_SLOTS * TX_STRIDE)
 #define RX_OFFSET 64
 #define RX_SIZE 2048
-#define TX_OFFSET 64
+/* Align L3/L4 headers and TCP payload on 4-byte boundaries (NET_IP_ALIGN=2). */
+#define TX_OFFSET 66
 #define TX_ZC_HEADROOM 72
 #define P1023_ZC_MAGIC 0x50313032U
 #define FQ_COUNT 5
@@ -808,70 +809,28 @@ static int p1023_tx_csum(struct sk_buff *skb, struct fman_prs_result *prs,
 }
 
 /*
- * Fused aligned 32-bit copy for big-endian e500v2 TCP packets:
- * dst is 32-byte aligned (tx_buf + 64), hdr is halfword-aligned (2 mod 4)
- * with hlen >= 18 and (hlen & 3) == 2 (e.g. 54, 66, 74, 86 bytes), and
- * frag is 4-byte aligned with flen >= 64.
- * Performs 100% aligned 32-bit lwz/stw + dcbz + dcbt with zero memcpy calls.
+ * Aligned 32-bit copy with dcbz + dcbt for PPC32 e500v2 when dst and src
+ * share the same alignment modulo 4 and len >= 64.
  */
-static void p1023_copy_tcp_fused(u8 *dst, const u8 *hdr, unsigned int hlen,
-				 const u8 *frag, unsigned int flen)
+static void p1023_copy_aligned(u8 *dst, const u8 *src, unsigned int len)
 {
-	u32 *d32 = (u32 *)dst;
-	const u32 *h32 = (const u32 *)(hdr + 2);
-	const u32 *s32 = (const u32 *)frag;
-	unsigned int hwords = (hlen - 2) >> 2;
-	unsigned int rem = flen;
-	u32 prev;
+	u32 *d32;
+	const u32 *s32;
+	unsigned int lead = (4 - ((unsigned long)dst & 3)) & 3;
+	unsigned int rem = len;
 
-	BUILD_BUG_ON(!IS_ENABLED(CONFIG_CPU_BIG_ENDIAN));
 	BUILD_BUG_ON(L1_CACHE_BYTES != 32);
 
-	prev = *(const u16 *)hdr;
-	while (hwords >= 8) {
-		u32 c0, c1, c2, c3, c4, c5, c6, c7;
-
-#ifdef CONFIG_PPC32
-		asm volatile("dcbz 0, %0" : : "r"(d32) : "memory");
-#endif
-		c0 = h32[0];
-		c1 = h32[1];
-		c2 = h32[2];
-		c3 = h32[3];
-		d32[0] = (prev << 16) | (c0 >> 16);
-		d32[1] = (c0 << 16) | (c1 >> 16);
-		d32[2] = (c1 << 16) | (c2 >> 16);
-		d32[3] = (c2 << 16) | (c3 >> 16);
-		c4 = h32[4];
-		c5 = h32[5];
-		c6 = h32[6];
-		c7 = h32[7];
-		d32[4] = (c3 << 16) | (c4 >> 16);
-		d32[5] = (c4 << 16) | (c5 >> 16);
-		d32[6] = (c5 << 16) | (c6 >> 16);
-		d32[7] = (c6 << 16) | (c7 >> 16);
-		prev = c7;
-		h32 += 8;
-		d32 += 8;
-		hwords -= 8;
+	if (lead) {
+		rem -= lead;
+		while (lead--)
+			*dst++ = *src++;
 	}
-	if (hwords) {
-#ifdef CONFIG_PPC32
-		asm volatile("dcbz 0, %0" : : "r"(d32) : "memory");
-#endif
-		while (hwords--) {
-			u32 cur = *h32++;
-
-			*d32++ = (prev << 16) | (cur >> 16);
-			prev = cur;
-		}
-	}
+	d32 = (u32 *)dst;
+	s32 = (const u32 *)src;
 
 	while (((unsigned long)d32 & 31) && rem >= 4) {
-		u32 cur = *s32++;
-
-		*d32++ = (prev << 16) | (cur >> 16);
-		prev = cur;
+		*d32++ = *s32++;
 		rem -= 4;
 	}
 
@@ -886,35 +845,34 @@ static void p1023_copy_tcp_fused(u8 *dst, const u8 *hdr, unsigned int hlen,
 		c1 = s32[1];
 		c2 = s32[2];
 		c3 = s32[3];
-		d32[0] = (prev << 16) | (c0 >> 16);
-		d32[1] = (c0 << 16) | (c1 >> 16);
-		d32[2] = (c1 << 16) | (c2 >> 16);
-		d32[3] = (c2 << 16) | (c3 >> 16);
+		d32[0] = c0;
+		d32[1] = c1;
+		d32[2] = c2;
+		d32[3] = c3;
 		c4 = s32[4];
 		c5 = s32[5];
 		c6 = s32[6];
 		c7 = s32[7];
-		d32[4] = (c3 << 16) | (c4 >> 16);
-		d32[5] = (c4 << 16) | (c5 >> 16);
-		d32[6] = (c5 << 16) | (c6 >> 16);
-		d32[7] = (c6 << 16) | (c7 >> 16);
-		prev = c7;
+		d32[4] = c4;
+		d32[5] = c5;
+		d32[6] = c6;
+		d32[7] = c7;
 		s32 += 8;
 		d32 += 8;
 		rem -= 32;
 	}
 
 	while (rem >= 4) {
-		u32 cur = *s32++;
-
-		*d32++ = (prev << 16) | (cur >> 16);
-		prev = cur;
+		*d32++ = *s32++;
 		rem -= 4;
 	}
 
-	*(u16 *)d32 = (u16)prev;
-	if (rem)
-		memcpy((u8 *)d32 + 2, s32, rem);
+	if (rem) {
+		dst = (u8 *)d32;
+		src = (const u8 *)s32;
+		while (rem--)
+			*dst++ = *src++;
+	}
 }
 
 static void p1023_copy_shift2(u8 *dst, const u8 *src, unsigned int len)
@@ -923,6 +881,9 @@ static void p1023_copy_shift2(u8 *dst, const u8 *src, unsigned int len)
 	u32 *d32;
 	u32 prev;
 	unsigned int rem;
+
+	BUILD_BUG_ON(!IS_ENABLED(CONFIG_CPU_BIG_ENDIAN));
+	BUILD_BUG_ON(L1_CACHE_BYTES != 32);
 
 	prev = *s32++;
 	*(u16 *)dst = (u16)(prev >> 16);
@@ -981,42 +942,43 @@ static void p1023_copy_shift2(u8 *dst, const u8 *src, unsigned int len)
 		memcpy(dst, s32, rem);
 }
 
-static int p1023_copy_skb(const struct sk_buff *skb, u8 *dst)
+static inline void p1023_copy_fast(u8 *dst, const u8 *src, unsigned int len)
+{
+	if (likely(len >= 64)) {
+		if (likely((((unsigned long)dst ^ (unsigned long)src) & 3) == 0)) {
+			p1023_copy_aligned(dst, src, len);
+			return;
+		}
+		if ((((unsigned long)dst & 3) == 2) &&
+		    (((unsigned long)src & 3) == 0)) {
+			p1023_copy_shift2(dst, src, len);
+			return;
+		}
+	}
+	memcpy(dst, src, len);
+}
+
+static int p1023_copy_skb(const struct sk_buff *skb, u8 *tx_buf)
 {
 	unsigned int headlen = skb_headlen(skb);
+	u8 *dst = tx_buf + TX_OFFSET;
 	int i, nr_frags;
 
 	if (unlikely(skb_has_frag_list(skb)))
 		return skb_copy_bits(skb, 0, dst, skb->len);
 
+#ifdef CONFIG_PPC32
+	/* Pre-allocate the first TX cache line containing TX_OFFSET (66). */
+	asm volatile("dcbz 0, %0" : : "r"(tx_buf + 64) : "memory");
+#endif
 	if (!skb_is_nonlinear(skb)) {
-		memcpy(dst, skb->data, headlen);
+		p1023_copy_fast(dst, skb->data, headlen);
 		return 0;
 	}
 
-	nr_frags = skb_shinfo(skb)->nr_frags;
-	if (likely(nr_frags == 1)) {
-		const skb_frag_t *frag = &skb_shinfo(skb)->frags[0];
-		struct page *page = skb_frag_page(frag);
-		unsigned int flen = skb_frag_size(frag);
-
-		if (likely(!PageHighMem(page))) {
-			const u8 *src = (const u8 *)page_address(page) +
-					skb_frag_off(frag);
-
-			if (likely(headlen >= 18 && (headlen & 3) == 2 &&
-				   (((unsigned long)skb->data & 3) == 2) &&
-				   flen >= 64 &&
-				   (((unsigned long)src & 3) == 0))) {
-				p1023_copy_tcp_fused(dst, skb->data, headlen,
-						     src, flen);
-				return 0;
-			}
-		}
-	}
-
-	memcpy(dst, skb->data, headlen);
+	p1023_copy_fast(dst, skb->data, headlen);
 	dst += headlen;
+	nr_frags = skb_shinfo(skb)->nr_frags;
 	for (i = 0; i < nr_frags; i++) {
 		const skb_frag_t *frag = &skb_shinfo(skb)->frags[i];
 		struct page *page = skb_frag_page(frag);
@@ -1031,12 +993,7 @@ static int p1023_copy_skb(const struct sk_buff *skb, u8 *dst)
 		} else {
 			src = (const u8 *)page_address(page) +
 			      skb_frag_off(frag);
-			if (likely(flen >= 64 &&
-				   (((unsigned long)dst & 3) == 2) &&
-				   (((unsigned long)src & 3) == 0)))
-				p1023_copy_shift2(dst, src, flen);
-			else
-				memcpy(dst, src, flen);
+			p1023_copy_fast(dst, src, flen);
 		}
 		dst += flen;
 	}
@@ -1256,9 +1213,12 @@ static unsigned int p1023_build_tso_seg(struct p1023_priv *priv,
 	u8 *dst = tx_buf + TX_OFFSET + hdr_len;
 	unsigned int rem = data_len;
 
-	/* Zero 32-byte parse result in L1D and populate L3/L4 offsets. */
+	/* Zero parse result and pre-allocate TX header lines in L1D. */
 #ifdef CONFIG_PPC32
 	asm volatile("dcbz 0, %0" : : "r"(prs) : "memory");
+	asm volatile("dcbz 0, %0" : : "r"(tx_buf + 64) : "memory");
+	asm volatile("dcbz 0, %0" : : "r"(tx_buf + 96) : "memory");
+	asm volatile("dcbz 0, %0" : : "r"(tx_buf + 128) : "memory");
 #else
 	memset(prs, 0, sizeof(*prs));
 #endif
@@ -1271,12 +1231,7 @@ static unsigned int p1023_build_tso_seg(struct p1023_priv *priv,
 	while (rem > 0) {
 		unsigned int chunk = min_t(unsigned int, tso->size, rem);
 
-		if (likely(chunk >= 64 &&
-			   (((unsigned long)dst & 3) == 2) &&
-			   (((unsigned long)tso->data & 3) == 0)))
-			p1023_copy_shift2(dst, tso->data, chunk);
-		else
-			memcpy(dst, tso->data, chunk);
+		p1023_copy_fast(dst, tso->data, chunk);
 		dst += chunk;
 		rem -= chunk;
 		tso_build_data(skb, tso, chunk);
@@ -1584,7 +1539,7 @@ static netdev_tx_t p1023_xmit(struct sk_buff *skb, struct net_device *ndev)
 		if (unlikely(p1023_tx_csum(skb,
 					   (struct fman_prs_result *)tx_buf,
 					   &fd) ||
-			     p1023_copy_skb(skb, tx_buf + TX_OFFSET)))
+			     p1023_copy_skb(skb, tx_buf)))
 			goto drop;
 		dma_sync_single_range_for_device(priv->dev, dma, 0,
 						 TX_OFFSET + len,

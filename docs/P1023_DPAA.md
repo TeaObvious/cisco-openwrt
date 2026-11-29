@@ -5,6 +5,51 @@ of Independent Mode. It has been RAM-booted and tested on an
 AIR-CAP3702I-E-K9. Other models, including the 3602I, have not been verified.
 The existing IM backend remains the default for the current SDK/repack tools.
 
+## TX ordering, timer units and aligned copies, 2026-11-29
+
+The next candidate adds acquire/release handoffs for TX slots and cached
+consumers, publishes deferred TSO before stopping the queue, and keeps its
+retry worker on an affine portal CPU. Pending-frame snapshots read the
+consumer before the producer. Coalescing now reports real microseconds:
+100 ITPR ticks are 80 us at the tested 320 MHz bus clock; 3276 us is accepted,
+3277 us is rejected without changing either portal. Hardware defaults stay
+unchanged. No existing Linux QMan/BMan or kernel-core code is modified.
+
+Contiguous copies start at offset 66, aligning common TCP headers/payload
+with NET_IP_ALIGN=2. An aligned word-copy helper replaces the fused-header
+copy. This is a separate commit from the ordering/timer fixes.
+
+A fresh local build was RAM-booted at a PMU-measured 480 MHz on both cores.
+Same hardware and methodology as the preceding series: three 20-second
+runs after 3 seconds warmup, no sendfile, no concurrent VM build.
+
+| Streams | MSS | AP direction | Three runs, Mbit/s | Median | Median AP CPU |
+| ---: | --- | --- | --- | ---: | ---: |
+| 1 | default | TX | 671.7 / 679.4 / 681.3 | **679.4** | 64.3% |
+| 1 | default | RX | 877.9 / 897.8 / 884.7 | **884.7** | 97.8% |
+| 4 | default | TX | 779.7 / 834.2 / 783.8 | **783.8** | 96.6% |
+| 4 | default | RX | 802.9 / 779.1 / 773.2 | **779.1** | 96.3% |
+| 1 | 1318 | TX | 612.6 / 601.8 / 607.4 | **607.4** | 64.2% |
+| 1 | 1318 | RX | 834.9 / 802.6 / 815.5 | **815.5** | 94.1% |
+
+[Commands, rates, retransmits and per-core CPU](P1023_DPAA_V5_BENCHMARK.json).
+P1 TX/RX is similar to the earlier series; P4 TX and the smaller-MSS TX
+median are lower. These separate series do not isolate the copy change
+or establish a throughput improvement. Alternating A/B runs are needed
+before attributing the differences. After the direct series, all FQs were
+empty with no pending TX, driver fault, QMan/BMan or MAC errors; BMI recorded
+1215 out-of-buffer discards. This is not a lossless line-rate claim.
+
+IPv6 TCP, IPv4/IPv6 UDP and an 8 MiB byte-identical RAM round trip passed.
+Changing RX coalescing from 0 to 1000 us increased average ping RTT from
+0.388 to 1.423 ms (20 packets each); defaults were restored. Eight overload
+stages recovered without faults or pending TX. Small-packet overload
+raised BMI no-buffer discards to 1,469,093. A separate temporary RAM image
+forced 500 ms EQCR unavailability before and during TSO, observed the retry
+worker and exercised stop/up during the hold. All four BQL inflight values
+ended at zero. These are control-flow tests, not natural saturation or
+performance measurements; their instrumentation is absent from this driver.
+
 ## Optimized contiguous TX, 2026-11-29
 
 The new candidate was independently rebuilt and RAM-booted on the same
@@ -44,8 +89,10 @@ successfully. The injection is absent from this repository's driver.
 An end-to-end lab check did uncover a tunnel-recovery issue after repeated
 link/MAC cycles: Ethernet remained reachable and WireGuard handshakes worked,
 but the VXLAN device was absent while its manager reported it up. Restarting
-networking restored it. The cause and whether this is a driver regression
-remain open; NIC link recovery alone does not establish service recovery.
+networking restored it. A later controlled A/B comparison reproduced the same loss with the older
+baseline: deleting the lower tunnel device also deletes VXLAN, while its
+userspace manager retains stale device state. The userspace recovery fix is
+separate from this driver. NIC recovery alone does not establish service recovery.
 
 ## Review corrections
 
