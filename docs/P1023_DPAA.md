@@ -5,6 +5,48 @@ of Independent Mode. It has been RAM-booted and tested on an
 AIR-CAP3702I-E-K9. Other models, including the 3602I, have not been verified.
 The existing IM backend remains the default for the current SDK/repack tools.
 
+## Optimized contiguous TX, 2026-11-29
+
+The new candidate was independently rebuilt and RAM-booted on the same
+3702I at a PMU-measured 480 MHz on both cores. Linux 5.15.132, microcode
+160.0.18, MTU 1500, AP iperf3 3.17.1 against a VM running 3.12; USB Ethernet
+at 5000 Mb/s with a 1000/Full link. Three runs, 20 seconds after three omitted
+warmup seconds, no sendfile and no simultaneous VM build. TX is AP to peer.
+CPU is the whole AP across both cores, including IRQ/softirq and warmup.
+
+| Streams | Direction at AP | Three runs, Mbit/s | Median Mbit/s | Median AP CPU |
+| ---: | --- | --- | ---: | ---: |
+| 1 | TX | 626.7 / 687.9 / 680.5 | **680.5** | 65.3% |
+| 1 | RX | 887.9 / 852.5 / 892.4 | **887.9** | 97.7% |
+| 4 | TX | 839.8 / 867.8 / 829.3 | **839.8** | 97.7% |
+| 4 | RX | 771.6 / 768.1 / 799.5 | **771.6** | 96.6% |
+
+[Commands, individual rates and CPU counters](P1023_DPAA_V4B_BENCHMARK.json).
+The final source additionally validates both coalescing periods before
+changing either portal. That control-path correction was checked in a
+separate rebuilt RAM image: invalid inputs leave both portals unchanged,
+valid settings work, and the original settings are restored. The JSON
+separates the full performance series from this follow-up image. A settled
+single-run follow-up reached 663.0 Mbit/s TX and 886.8 RX; the earlier startup
+smoke run is retained separately because it overlapped high user CPU load.
+The previous contiguous-TX baseline below measured 442.3/830.3 Mbit/s P1
+TX/RX and 472.5/730.7 Mbit/s P4 TX/RX. This is a historical comparison;
+the features were integrated together, not isolated in this repetition.
+
+After the direct tests: 10,602 software-ring pressure events, no pending TX
+or driver fault, and zero QMan/BMan, MAC CRC/alignment/drop counters. RX BMI
+reported 945 no-buffer discards, so these are not lossless line-rate claims.
+The normal runs did not exhaust EQCR. A separate temporary RAM-only patch
+forced unavailability before and during TSO; both paths recovered, the
+fallback worker executed, and interface stop/up during deferral drained
+successfully. The injection is absent from this repository's driver.
+
+An end-to-end lab check did uncover a tunnel-recovery issue after repeated
+link/MAC cycles: Ethernet remained reachable and WireGuard handshakes worked,
+but the VXLAN device was absent while its manager reported it up. Restarting
+networking restored it. The cause and whether this is a driver regression
+remain open; NIC link recovery alone does not establish service recovery.
+
 ## Review corrections
 
 The TX producer now lives in this module: it reads the P1023 CI consumer
@@ -13,14 +55,16 @@ not call `qman_enqueue()`. Both CPU EQCRs must be exclusive to this module;
 do not combine it with other enqueue producers. Existing Linux QMan/BMan
 sources and patches remain unchanged. Linux still manages FQs, RX and BMan.
 
-SKB gathering and software checksums run outside the TX spinlock. The
-netdev does not advertise shared-SKB support. RX command attributes include
+SKB gathering and software checksums run outside the IRQ-disabled EQCR
+commit. Each of four TX queues uses its own producer/completion ring and
+BQL accounting. The netdev does not advertise shared-SKB support. RX command attributes include
 SYNC. `ethtool -S` exposes separate hardware discard, depletion, CRC and
 alignment counters; zero software drops alone do not establish losslessness.
 
-The newer sources pass compilation/modpost against Linux 5.15.167. Runtime
-validation uses a complete Linux 5.15.132 image, not mixed-version modules.
-Older hardware-SG benchmark results below describe the previous candidate.
+The pre-optimization baseline passed compilation/modpost against Linux
+5.15.167. The optimized candidate is built and tested in a complete Linux
+5.15.132 image, not mixed-version modules. Older hardware-SG benchmark
+results below describe a previous candidate.
 Both CPU clock properties now describe the measured 480 MHz on the lab
 3702I; no PLL programming is performed. Measurement: each core, under full
 load, counted about 2.402 billion cycles in five seconds.
@@ -30,19 +74,28 @@ load, counted about 2.402 billion cycles in five seconds.
 - RX uses 1024 BMan buffers backed by DMA-mapped page-pool pages. A received
   page becomes an SKB; a replacement goes to BMan before the SKB reaches the
   stack. Pages are recycled only after the stack releases them.
-- TX uses contiguous frame descriptors on 256 preallocated DMA buffers.
-  `skb_copy_bits()` gathers fragmented SKBs in software; the hardware never
-  receives an SG table (P1023 FMAN_A005). As in Linux's `ep93xx_eth`, the
-  `NETIF_F_SG` flag describes accepted SKB layout, not hardware SG use.
-  The source SKB is released after enqueue, the buffer reused after completion.
-  No per-packet DMA mapping or SKB reallocation is needed.
+- TX has four queues with 128 contiguous 2-KiB buffers per queue. Unshared,
+  uncloned linear SKBs with sufficient headroom are DMA-mapped directly;
+  other SKBs are gathered into a preallocated buffer. Software TSO/TSO6
+  uses Linux's `net/tso.h` helpers to produce contiguous frames from a
+  TCP GSO SKB. The hardware never receives an SG table (P1023 FMAN_A005).
+  `NETIF_F_SG` describes accepted SKB layout, not hardware SG use. The source
+  SKB remains owned by the driver until confirmation; for software TSO,
+  the last segment holds the SKB. BQL counts actual segment bytes.
+- Aligned copies avoid unaligned e500v2 word loads in the common fragmented
+  TCP layout. The generic copy path remains available for other layouts.
 - Portal interrupts schedule NAPI. RX runs on CPU 0 and TX confirmations
   on the last affine portal (CPU 1 on the tested board). BQL and the normal
-  netdev stop/wake contract handle queue pressure. There is no TX polling
-  timer or enqueue retry loop.
+  netdev stop/wake contract handle queue pressure. A full EQCR before the
+  first segment returns BUSY without consuming the SKB. If earlier TSO
+  segments are already committed, the remaining prepared descriptors stay
+  in the stopped TX queue. TX confirmations drain these descriptors; delayed
+  work retries after one tick only while descriptors remain deferred. There
+  is no enqueue busy-wait loop or periodic idle TX poll.
 - The hardware parser supplies RX checksum status and IPv4/IPv6 TCP/UDP
   TX checksums. VLAN/tunnel TX offloads are not advertised; their checksums remain in
-  software. MTU is limited to 1500. TSO is not advertised.
+  software. MTU is limited to 1500. TCP software TSO/TSO6 supports up to
+  45 segments and 64-KiB GSO SKBs; unsupported layouts use stack segmentation.
 
 `cisco_dpaa_bus` establishes the portal LAW and QMan initiator BAR before
 publishing the controllers and portals. It preserves ROMMON's existing
@@ -63,7 +116,7 @@ Three kernel **driver** patches are required:
 
 These patches touch only Freescale hardware drivers and their Kconfig.
 
-The contribution was also compile-checked against a full upstream Linux
+The earlier baseline was also compile-checked against a full upstream Linux
 5.15.167 build with the three patches and OpenWrt GCC 12.3.0: both DPAA
 modules passed modpost/linking, and the alternative board DT compiled
 without warnings. That check does not replace booting a complete rebuilt
@@ -145,7 +198,9 @@ board wiring has not been verified.
 
 `ip -s link show eth0` reports traffic/errors. `/proc/p1023_fman_regs` exposes
 the port state, FQ occupancy, QMan/BMan error registers, TX pending/ring-full counts and the verified microcode revision
-and per-CPU NAPI/RX-checksum counters.
+and per-CPU NAPI/RX-checksum counters. `tx_backpressure` separates EQCR
+unavailability, software-ring pressure and deferred TSO, and counts zero-copy,
+bounce and TSO submissions. `ethtool -c/-C` exposes QMan interrupt coalescing.
 
 ## Hardware validation and iperf3
 
