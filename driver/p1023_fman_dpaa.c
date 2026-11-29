@@ -875,20 +875,13 @@ static void p1023_copy_aligned(u8 *dst, const u8 *src, unsigned int len)
 	}
 }
 
-static void p1023_copy_shift2(u8 *dst, const u8 *src, unsigned int len)
+static void p1023_copy_shift2_core(u32 *d32, const u32 *s32, u32 prev,
+				   unsigned int rem)
 {
-	const u32 *s32 = (const u32 *)src;
-	u32 *d32;
-	u32 prev;
-	unsigned int rem;
+	u8 *dst;
 
 	BUILD_BUG_ON(!IS_ENABLED(CONFIG_CPU_BIG_ENDIAN));
 	BUILD_BUG_ON(L1_CACHE_BYTES != 32);
-
-	prev = *s32++;
-	*(u16 *)dst = (u16)(prev >> 16);
-	d32 = (u32 *)(dst + 2);
-	rem = len - 4;
 
 	while (((unsigned long)d32 & 31) && rem >= 4) {
 		u32 cur = *s32++;
@@ -942,6 +935,21 @@ static void p1023_copy_shift2(u8 *dst, const u8 *src, unsigned int len)
 		memcpy(dst, s32, rem);
 }
 
+static void p1023_copy_shift2(u8 *dst, const u8 *src, unsigned int len)
+{
+	const u32 *s32 = (const u32 *)src;
+	u32 prev = *s32++;
+
+	*(u16 *)dst = (u16)(prev >> 16);
+	p1023_copy_shift2_core((u32 *)(dst + 2), s32, prev, len - 4);
+}
+
+static void p1023_copy_shift2_src2(u8 *dst, const u8 *src, unsigned int len)
+{
+	p1023_copy_shift2_core((u32 *)dst, (const u32 *)(src + 2),
+			       *(const u16 *)src, len - 2);
+}
+
 static inline void p1023_copy_fast(u8 *dst, const u8 *src, unsigned int len)
 {
 	if (likely(len >= 64)) {
@@ -952,6 +960,11 @@ static inline void p1023_copy_fast(u8 *dst, const u8 *src, unsigned int len)
 		if ((((unsigned long)dst & 3) == 2) &&
 		    (((unsigned long)src & 3) == 0)) {
 			p1023_copy_shift2(dst, src, len);
+			return;
+		}
+		if ((((unsigned long)dst & 3) == 0) &&
+		    (((unsigned long)src & 3) == 2)) {
+			p1023_copy_shift2_src2(dst, src, len);
 			return;
 		}
 	}
