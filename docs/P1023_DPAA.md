@@ -5,6 +5,49 @@ of Independent Mode. It has been RAM-booted and tested on an
 AIR-CAP3702I-E-K9. Other models, including the 3602I, have not been verified.
 The existing IM backend remains the default for the current SDK/repack tools.
 
+## Reverse halfword copies and clock handling, 2026-11-29
+
+The missing `dst%4=0, src%4=2` copy case now shares the aligned big-endian
+shift core with the opposite direction. This avoids generic unaligned
+memcpy for alternating TSO payload offsets with an MSS such as 1318.
+No guessed 256 MHz clock remains: timer controls are unavailable if the
+SoC DT clock cannot be read, while frame thresholds remain usable and
+hardware ITPR is left unchanged. The lab board supplies 320 MHz.
+
+A fresh combined RAM build was measured at 480 MHz on both cores. Same
+three-run, 20-second plus 3-second warmup method, no sendfile or concurrent
+VM build. Local benchmark results:
+
+| Streams | MSS | AP direction | Three runs, Mbit/s | Median | Median AP CPU |
+| ---: | --- | --- | --- | ---: | ---: |
+| 1 | default | TX | 670.3 / 677.6 / 681.4 | **677.6** | 63.7% |
+| 1 | default | RX | 870.4 / 893.7 / 836.3 | **870.4** | 96.0% |
+| 4 | default | TX | 842.8 / 820.9 / 767.9 | **820.9** | 96.8% |
+| 4 | default | RX | 695.7 / 781.5 / 749.4 | **749.4** | 96.1% |
+| 1 | 1318 | TX | 643.1 / 644.0 / 642.1 | **643.1** | 62.3% |
+| 1 | 1318 | RX | 831.6 / 815.2 / 839.3 | **831.6** | 96.1% |
+
+[Commands, individual CPU data and rates](P1023_DPAA_V6_BENCHMARK.json).
+MSS-1318 TX recovers from the preceding local median 607.4 to 643.1 Mbit/s
+(+5.9%). The separate alternating A/B/C series supports the alignment
+explanation; the other local rate differences are not isolated gains.
+The local image also contains separate userspace tunnel-lifecycle fixes,
+which are outside this Ethernet branch. IPv4/IPv6, coalescing range/RTT
+and an encrypted, byte-identical 8 MiB RAM round trip with the peer
+advertising MSS 1318 passed. The unknown-clock path is compile/inspection
+checked, not hardware-tested on this board.
+
+All eight overload stages and NIC link cycles recovered without faults or
+pending TX. A separate userspace patch restored upper-tunnel/bridge/VLAN
+and WLAN data after those cycles, explicit down/up, direct lower/upper
+tunnel deletion and an ordinary configuration reload. It is not part of
+this Ethernet branch. No test firmware was flashed.
+
+A separate unfiltered cycle profile at MSS 1318 measured shift-core 5.99%,
+aligned-copy 5.48% and memcpy 0.72%. Aggregated module self samples were
+17.60% across both CPUs, including idle; called kernel APIs are excluded.
+These local TCP samples do not establish a forwarding-path module share.
+
 ## TX ordering, timer units and aligned copies, 2026-11-29
 
 The next candidate adds acquire/release handoffs for TX slots and cached
