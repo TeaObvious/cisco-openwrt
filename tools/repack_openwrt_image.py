@@ -66,6 +66,10 @@ def run(cmd, cwd=None):
 def parse_args():
     parser = argparse.ArgumentParser(description="Repack OpenWrt 23.05 image for Cisco Aironet 3702i.")
     parser.add_argument(
+        "--cpu-mhz", type=int, choices=(480, 800), default=480,
+        help="SMP shim: standard inherited clock (480), or SC1023 rev 1.1 800 MHz jog.",
+    )
+    parser.add_argument(
         "--dev-unsafe",
         action="store_true",
         default=os.environ.get("OPENWRT_DEV_UNSAFE") == "1",
@@ -415,7 +419,13 @@ boot_hook_add initramfs do_mount_initramfs_overlay
         wrapper_head = f.read(ORIG_VMLINUX_XZ_OFFSET)
 
     # Patch DTB in wrapper_head (from offset 0xff40 to 0x14000)
-    with open(DTB_FILE, "rb") as f:
+    clock_dtb = os.path.join(WORK_DIR, "cisco-3702i.dtb")
+    shutil.copyfile(DTB_FILE, clock_dtb)
+    for cpu in (0, 1):
+        subprocess.run(["fdtput", "-t", "u", clock_dtb,
+                        f"/cpus/PowerPC,P1020@{cpu}", "clock-frequency",
+                        str(args.cpu_mhz * 1_000_000)], check=True)
+    with open(clock_dtb, "rb") as f:
         dtb_bytes = f.read()
 
     dtb_offset = wrapper_head.find(b"\xd0\x0d\xfe\xed")
@@ -443,14 +453,11 @@ boot_hook_add initramfs do_mount_initramfs_overlay
         load_addr = 0x01500000
         stage_addr = load_addr + stage_off
         wrapper_entry = load_addr + 0x340
-        run(f"{cross}gcc -c -mcpu=8548 -o {smp_out}/bootpg.o {smp_src}/bootpg.S")
-        run(f"{cross}ld -Ttext=0xfffff000 -o {smp_out}/bootpg.elf {smp_out}/bootpg.o")
-        run(f"{cross}objcopy -O binary {smp_out}/bootpg.elf {smp_out}/bootpg.bin")
-        assert os.path.getsize(f"{smp_out}/bootpg.bin") == 4096
-        run(f"{cross}gcc -c -mcpu=8548 -DWRAPPER_ENTRY={wrapper_entry:#x} -Wa,-I{smp_out} -o {smp_out}/shim.o {smp_src}/shim.S")
-        run(f"{cross}ld -Ttext={stage_addr:#x} -o {smp_out}/shim.elf {smp_out}/shim.o")
-        run(f"{cross}objcopy -O binary {smp_out}/shim.elf {smp_out}/shim.bin")
-        with open(f"{smp_out}/shim.bin", "rb") as f:
+        subprocess.run([os.path.join(smp_src, "build.sh"), smp_out,
+                        hex(stage_addr), hex(wrapper_entry)],
+                       env={**os.environ, "CROSS_COMPILE": cross}, check=True)
+        mode = "800mhz" if args.cpu_mhz == 800 else "standard"
+        with open(f"{smp_out}/shim-{mode}.bin", "rb") as f:
             smp_stage = f.read()
         assert struct.unpack(">I", final_raw[:4])[0] == 0x48000340
         final_raw[:4] = struct.pack(">I", 0x48000000 | stage_off)

@@ -155,9 +155,10 @@ The pre-optimization baseline passed compilation/modpost against Linux
 5.15.167. The optimized candidate is built and tested in a complete Linux
 5.15.132 image, not mixed-version modules. Older hardware-SG benchmark
 results below describe a previous candidate.
-Both CPU clock properties now describe the measured 480 MHz on the lab
-3702I; no PLL programming is performed. Measurement: each core, under full
-load, counted about 2.402 billion cycles in five seconds.
+The default CPU clock properties describe the measured 480 MHz on the lab
+3702I; the standard shim leaves the PLLs unchanged. Measurement: each core,
+under full load, counted about 2.402 billion cycles in five seconds.
+An optional [800 MHz SMP shim](CPU_CLOCK.md) is available separately.
 
 ## Data path
 

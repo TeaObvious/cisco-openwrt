@@ -1,6 +1,6 @@
 # Cisco Aironet 3702i / 3602i OpenWrt Port
 
-Bootable OpenWrt port for the **Cisco Aironet AIR-CAP3702I** (and AIR-CAP3602I) enterprise wireless access points based on the **Freescale/NXP QorIQ P1020 / P1023** (`mpc85xx/p1020`, dual-core PowerPC `e500v2`). The tested 3702I runs both cores at approximately 480 MHz, measured with PMU cycles under load; its previous 800 MHz device-tree value was incorrect.
+Bootable OpenWrt port for the **Cisco Aironet AIR-CAP3702I** (and AIR-CAP3602I) enterprise wireless access points based on the **Freescale/NXP QorIQ P1020 / P1023** (`mpc85xx/p1020`, dual-core PowerPC `e500v2`). The tested 3702I defaults to approximately 480 MHz on both cores, measured with PMU cycles under load. An optional [800 MHz SMP shim](docs/CPU_CLOCK.md) performs the hardware clock change; a device-tree value alone does not.
 
 ## Current Status (Verified on Hardware)
 
@@ -33,6 +33,7 @@ Bootable OpenWrt port for the **Cisco Aironet AIR-CAP3702I** (and AIR-CAP3602I) 
 - **[docs/WIFI_PERFORMANCE_TESTING_AND_PLAN.md](docs/WIFI_PERFORMANCE_TESTING_AND_PLAN.md)**: Verified benchmark progression, `/proc/stat` CPU saturation proof, `flashfs` calibration findings, and next-step verification commands.
 - **[docs/WIFI_PERFORMANCE.md](docs/WIFI_PERFORMANCE.md)**: Hardware/firmware investigation of the 3702i radio and Ethernet data path (Marco Mata + `ld-branch` follow-up).
 - **[docs/SMP.md](docs/SMP.md)**: Pre-kernel `boot/smp` stage (`boot/smp/shim.S` and `boot/smp/bootpg.S`) for bringing up `CPU1` and enabling the 256 KB L2 cache.
+- **[docs/CPU_CLOCK.md](docs/CPU_CLOCK.md)**: Build and select the standard SMP shim or the optional SC1023 800 MHz shim; verify the clock on both cores.
 - **[docs/LOWER_AI_EXECUTION_PLAN.md](docs/LOWER_AI_EXECUTION_PLAN.md)**: Deterministic build, repack, TFTP RAM-boot, and benchmarking playbook.
 
 ## External Project References & Attribution

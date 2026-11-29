@@ -42,6 +42,80 @@ _start:
 	msync
 	isync
 
+#ifdef CISCO_CPU_800
+	/* SC1023 rev 1.1: IOS jogs the core PLLs to 800 MHz before enabling L2.
+	 * Keep core 1 enabled for SMP; CCB/FMan and the time base stay unchanged.
+	 */
+	lis	21, 0x80fc
+	ori	21, 21, 0x0011
+	mfspr	0, 1023			/* SVR */
+	cmpw	0, 21
+	bne	jog_done
+	lis	25, 0xe00e
+	addi	28, 30, (msg_jog_before - 0b)
+	bl	puts
+	bl	clock_regs
+	lwz	0, 0(25)		/* PORPLLSR: skip if both ratios are already 5:2 */
+	srwi	0, 0, 16
+	andi.	0, 0, 0x3f3f
+	cmpwi	0, 0x0505
+	beq	jog_done
+	lwz	31, 0x70(25)		/* Preserve DEVDISR; jog may gate core 1. */
+	lwz	21, 0x78(25)		/* Preserve POWMGTCSR1 for release after jog. */
+	oris	0, 21, 0x0100
+	stw	0, 0x78(25)
+	sync
+	isync
+	oris	0, 21, 0x0180
+	stw	0, 0x78(25)
+	lwz	0, 0x7c(25)		/* PMJCR: both cores 5:2, high-speed VCO */
+	clrlwi	0, 0, 20
+	oris	0, 0, 0x0505
+	ori	0, 0, 0x3000
+	stw	0, 0x7c(25)
+	sync
+	isync
+	lwz	0, 0x80(25)		/* POWMGTCSR[JOG] */
+	oris	0, 0, 0x0020
+	stw	0, 0x80(25)
+	sync
+	isync
+	addi	28, 30, (msg_jog_after - 0b)
+	bl	puts
+	bl	clock_regs
+	lis	23, 0x0010		/* At most 1,048,576 status reads. */
+	mtctr	23
+jog_wait:
+	lwz	0, 0x80(25)
+	andis.	0, 0, 0x0020
+	beq	jog_release
+	bdnz	jog_wait
+	addi	28, 30, (msg_jog_timeout - 0b)
+	bl	puts
+	bl	clock_regs
+jog_halt:
+	b	jog_halt
+jog_release:
+	/* Undo the preparation in reverse order before releasing core 1. */
+	oris	0, 21, 0x0100
+	stw	0, 0x78(25)
+	sync
+	isync
+	stw	21, 0x78(25)
+	sync
+	isync
+	addi	28, 30, (msg_jog_release - 0b)
+	bl	puts
+	bl	clock_regs
+	stw	31, 0x70(25)
+	sync
+	isync
+	addi	28, 30, (msg_devdisr_release - 0b)
+	bl	puts
+	bl	clock_regs
+jog_done:
+#endif
+
 	/* 0. L2 cache: ROMMON leaves it off for a non-IOS payload. Same sequence as U-Boot:
 	 *    L2CTL = L2E | L2I (enable + flash invalidate), only if it is not on already. */
 	lis	21, 0xe002
@@ -152,6 +226,69 @@ puts:	mflr	27
 	lis	27, 0xe000		/* restore r27 = CCSR base for callers */
 	blr
 
+#ifdef CISCO_CPU_800
+/* Early clock diagnostics; r25 = GUTS, r30 = our runtime base. */
+clock_regs:
+	mflr	26
+	addi	28, 30, (msg_por - 0b)
+	bl	puts
+	lwz	22, 0(25)
+	bl	puthex
+	addi	28, 30, (msg_hid1 - 0b)
+	bl	puts
+	mfspr	22, 1009
+	bl	puthex
+	addi	28, 30, (msg_devdisr - 0b)
+	bl	puts
+	lwz	22, 0x70(25)
+	bl	puthex
+	addi	28, 30, (msg_pmcsr1 - 0b)
+	bl	puts
+	lwz	22, 0x78(25)
+	bl	puthex
+	addi	28, 30, (msg_pmjcr - 0b)
+	bl	puts
+	lwz	22, 0x7c(25)
+	bl	puthex
+	addi	28, 30, (msg_pmcsr - 0b)
+	bl	puts
+	lwz	22, 0x80(25)
+	bl	puthex
+	addi	28, 30, (msg_nl - 0b)
+	bl	puts
+	mtlr	26
+	blr
+
+/* r22 = value; clobbers r23/r24 and putc's registers. */
+puthex:
+	mflr	24
+	li	23, 8
+hex_digit:
+	rlwinm	29, 22, 4, 28, 31
+	slwi	22, 22, 4
+	cmpwi	29, 9
+	addi	29, 29, '0'
+	ble	hex_emit
+	addi	29, 29, 7
+hex_emit:
+	bl	putc
+	addic.	23, 23, -1
+	bne	hex_digit
+	mtlr	24
+	blr
+
+msg_jog_before:	.asciz "\r\n[smp-shim] before 800 MHz jog"
+msg_jog_after:	.asciz "[smp-shim] after 800 MHz jog"
+msg_jog_release:	.asciz "[smp-shim] restored POWMGTCSR1"
+msg_devdisr_release: .asciz "[smp-shim] restored DEVDISR"
+msg_jog_timeout:	.asciz "[smp-shim] jog completion timed out"
+msg_por:	.asciz " PORPLLSR="
+msg_hid1:	.asciz " HID1="
+msg_devdisr:	.asciz " DEVDISR="
+msg_pmcsr1:	.asciz " POWMGTCSR1="
+msg_pmjcr:	.asciz " PMJCR="
+msg_pmcsr:	.asciz " POWMGTCSR="
+#endif
 msg_hello:	.asciz "\r\n[smp-shim] L2 cache on, releasing core 1...\r\n"
 msg_ok:		.asciz "[smp-shim] core 1 is in its spin loop\r\n"
 msg_fail:	.asciz "[smp-shim] core 1 did NOT come up, progress="
