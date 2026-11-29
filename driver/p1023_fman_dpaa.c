@@ -58,7 +58,6 @@
 #define QMI_OFFSET 0x400
 #define QMAN_ITPR_MAX 0xfffU
 #define QMAN_ITPR_PRESCALE 256ULL
-#define QMAN_CLK_FALLBACK_HZ 256000000U
 
 enum { RX_DEFAULT, RX_ERROR, TX_CONFIRM, TX_ERROR, TX_QUEUE };
 
@@ -156,7 +155,6 @@ static int p1023_usecs_to_itpr(const struct p1023_priv *priv, u32 usecs,
 {
 	u32 max_usecs = p1023_itpr_to_usecs(priv, QMAN_ITPR_MAX);
 	u64 scaled;
-
 	if (usecs > max_usecs)
 		return -EINVAL;
 	scaled = DIV_ROUND_CLOSEST_ULL((u64)usecs * priv->qman_clk_hz,
@@ -1778,15 +1776,21 @@ static int p1023_get_coalesce(struct net_device *ndev,
 	u8 thresh = 0;
 
 	if (rx_p) {
-		qman_portal_get_iperiod(rx_p, &period);
+		if (priv->qman_clk_hz) {
+			qman_portal_get_iperiod(rx_p, &period);
+			c->rx_coalesce_usecs =
+				p1023_itpr_to_usecs(priv, period);
+		}
 		qman_dqrr_get_ithresh(rx_p, &thresh);
-		c->rx_coalesce_usecs = p1023_itpr_to_usecs(priv, period);
 		c->rx_max_coalesced_frames = thresh;
 	}
 	if (tx_p) {
-		qman_portal_get_iperiod(tx_p, &period);
+		if (priv->qman_clk_hz) {
+			qman_portal_get_iperiod(tx_p, &period);
+			c->tx_coalesce_usecs =
+				p1023_itpr_to_usecs(priv, period);
+		}
 		qman_dqrr_get_ithresh(tx_p, &thresh);
-		c->tx_coalesce_usecs = p1023_itpr_to_usecs(priv, period);
 		c->tx_max_coalesced_frames = thresh;
 	}
 	return 0;
@@ -1808,28 +1812,38 @@ static int p1023_set_coalesce(struct net_device *ndev,
 	/* Validate both portals before changing either one. */
 	if (c->rx_max_coalesced_frames > 15 || c->tx_max_coalesced_frames > 15)
 		return -EINVAL;
-	ret = p1023_usecs_to_itpr(priv, c->rx_coalesce_usecs, &rx_ticks);
-	if (ret)
-		return ret;
-	ret = p1023_usecs_to_itpr(priv, c->tx_coalesce_usecs, &tx_ticks);
-	if (ret)
-		return ret;
+	if (priv->qman_clk_hz) {
+		ret = p1023_usecs_to_itpr(priv, c->rx_coalesce_usecs,
+					  &rx_ticks);
+		if (ret)
+			return ret;
+		ret = p1023_usecs_to_itpr(priv, c->tx_coalesce_usecs,
+					  &tx_ticks);
+		if (ret)
+			return ret;
+	} else if (c->rx_coalesce_usecs || c->tx_coalesce_usecs) {
+		return -EOPNOTSUPP;
+	}
 	if (tx_p == rx_p &&
-	    (rx_ticks != tx_ticks ||
+	    ((priv->qman_clk_hz && rx_ticks != tx_ticks) ||
 	     c->rx_max_coalesced_frames != c->tx_max_coalesced_frames))
 		return -EINVAL;
 	if (rx_p) {
-		ret = qman_portal_set_iperiod(rx_p, rx_ticks);
-		if (ret)
-			return ret;
+		if (priv->qman_clk_hz) {
+			ret = qman_portal_set_iperiod(rx_p, rx_ticks);
+			if (ret)
+				return ret;
+		}
 		ret = qman_dqrr_set_ithresh(rx_p, c->rx_max_coalesced_frames);
 		if (ret)
 			return ret;
 	}
 	if (tx_p && tx_p != rx_p) {
-		ret = qman_portal_set_iperiod(tx_p, tx_ticks);
-		if (ret)
-			return ret;
+		if (priv->qman_clk_hz) {
+			ret = qman_portal_set_iperiod(tx_p, tx_ticks);
+			if (ret)
+				return ret;
+		}
 		ret = qman_dqrr_set_ithresh(tx_p, c->tx_max_coalesced_frames);
 		if (ret)
 			return ret;
@@ -1869,6 +1883,19 @@ static const struct ethtool_ops p1023_ethtool_ops = {
 	.supported_coalesce_params = ETHTOOL_COALESCE_RX_USECS |
 				     ETHTOOL_COALESCE_RX_MAX_FRAMES |
 				     ETHTOOL_COALESCE_TX_USECS |
+				     ETHTOOL_COALESCE_TX_MAX_FRAMES,
+	.get_link = ethtool_op_get_link,
+	.get_strings = p1023_get_strings,
+	.get_sset_count = p1023_get_sset_count,
+	.get_ethtool_stats = p1023_get_ethtool_stats,
+	.get_coalesce = p1023_get_coalesce,
+	.set_coalesce = p1023_set_coalesce,
+	.get_link_ksettings = phy_ethtool_get_link_ksettings,
+	.set_link_ksettings = phy_ethtool_set_link_ksettings,
+};
+
+static const struct ethtool_ops p1023_ethtool_ops_no_timer = {
+	.supported_coalesce_params = ETHTOOL_COALESCE_RX_MAX_FRAMES |
 				     ETHTOOL_COALESCE_TX_MAX_FRAMES,
 	.get_link = ethtool_op_get_link,
 	.get_strings = p1023_get_strings,
@@ -2036,16 +2063,20 @@ static int p1023_probe(struct platform_device *pdev)
 	priv = netdev_priv(ndev);
 	priv->ndev = ndev;
 	priv->dev = dev;
-	priv->qman_clk_hz = QMAN_CLK_FALLBACK_HZ;
 	soc_np = of_find_node_by_type(NULL, "soc");
 	if (soc_np) {
 		u32 bus_freq = 0;
 
-		if (!of_property_read_u32(soc_np, "bus-frequency", &bus_freq) &&
-		    bus_freq)
-			priv->qman_clk_hz = bus_freq;
+		if (of_property_read_u32(soc_np, "bus-frequency", &bus_freq) ||
+		    !bus_freq)
+			of_property_read_u32(soc_np, "clock-frequency",
+					     &bus_freq);
+		priv->qman_clk_hz = bus_freq;
 		of_node_put(soc_np);
 	}
+	if (!priv->qman_clk_hz)
+		dev_warn(dev,
+			 "SoC clock unknown; timer coalescing controls unavailable\n");
 	INIT_DELAYED_WORK(&priv->recovery, p1023_recover);
 	INIT_DELAYED_WORK(&priv->tx_defer_work, p1023_tx_defer_work_fn);
 	for (i = 0; i < TXQ_COUNT; i++)
@@ -2153,7 +2184,8 @@ static int p1023_probe(struct platform_device *pdev)
 	}
 	of_node_put(phy_np);
 	ndev->netdev_ops = &p1023_netdev_ops;
-	ndev->ethtool_ops = &p1023_ethtool_ops;
+	ndev->ethtool_ops = priv->qman_clk_hz ? &p1023_ethtool_ops :
+						&p1023_ethtool_ops_no_timer;
 	ndev->min_mtu = ETH_MIN_MTU;
 	ndev->max_mtu = 1500;
 	ndev->needed_headroom = TX_ZC_HEADROOM;
