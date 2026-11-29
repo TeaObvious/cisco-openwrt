@@ -12,6 +12,7 @@
 #include <linux/iopoll.h>
 #include <linux/ip.h>
 #include <linux/ipv6.h>
+#include <linux/math64.h>
 #include <linux/tcp.h>
 #include <linux/of_address.h>
 #include <linux/of_mdio.h>
@@ -54,6 +55,9 @@
 #define FD_ERRORS 0x070c0000
 #define PORT_ENABLE 0x80000000
 #define QMI_OFFSET 0x400
+#define QMAN_ITPR_MAX 0xfffU
+#define QMAN_ITPR_PRESCALE 256ULL
+#define QMAN_CLK_FALLBACK_HZ 256000000U
 
 enum { RX_DEFAULT, RX_ERROR, TX_CONFIRM, TX_ERROR, TX_QUEUE };
 
@@ -132,7 +136,7 @@ struct p1023_priv {
 	DECLARE_HASHTABLE(rx_hash, 10);
 	struct p1023_txq txq[TXQ_COUNT];
 	atomic_t rx_errors, tx_errors, rx_dropped, tx_dropped;
-	u32 fault, svr, ucode_version;
+	u32 fault, svr, ucode_version, qman_clk_hz;
 	struct delayed_work recovery;
 	struct delayed_work tx_defer_work;
 	bool running, initialized;
@@ -140,16 +144,38 @@ struct p1023_priv {
 
 #include "p1023_dpaa_hw.h"
 
+static u32 p1023_itpr_to_usecs(const struct p1023_priv *priv, u32 ticks)
+{
+	return DIV_ROUND_CLOSEST_ULL((u64)ticks * QMAN_ITPR_PRESCALE * 1000000ULL,
+				     priv->qman_clk_hz);
+}
+
+static int p1023_usecs_to_itpr(const struct p1023_priv *priv, u32 usecs,
+			       u32 *ticks)
+{
+	u32 max_usecs = p1023_itpr_to_usecs(priv, QMAN_ITPR_MAX);
+	u64 scaled;
+
+	if (usecs > max_usecs)
+		return -EINVAL;
+	scaled = DIV_ROUND_CLOSEST_ULL((u64)usecs * priv->qman_clk_hz,
+				       QMAN_ITPR_PRESCALE * 1000000ULL);
+	if (scaled > QMAN_ITPR_MAX)
+		return -EINVAL;
+	*ticks = scaled;
+	return 0;
+}
+
 static u32 p1023_tx_pending(struct p1023_priv *priv)
 {
 	u32 pending = 0;
 	int i;
 
 	for (i = 0; i < TXQ_COUNT; i++) {
-		/* Pair with release stores to prod and cons for diagnostics. */
-		u32 prod = smp_load_acquire(&priv->txq[i].prod);
-		/* Read consumer index after producer index for consistent diff. */
+		/* Read consumer before producer so concurrent progress cannot underflow. */
 		u32 cons = smp_load_acquire(&priv->txq[i].cons);
+		/* Pair with release stores to prod so pending never undercounts. */
+		u32 prod = smp_load_acquire(&priv->txq[i].prod);
 
 		pending += prod - cons;
 	}
@@ -347,7 +373,8 @@ static void p1023_complete_tx(struct p1023_priv *priv, struct p1023_napi *np,
 			}
 			sidx = (addr - q->dma_base) >> TX_STRIDE_SHIFT;
 			slot = &q->slots[sidx];
-			if (unlikely(!READ_ONCE(slot->in_use) ||
+			/* Pair with producer release when claiming this slot. */
+			if (unlikely(!smp_load_acquire(&slot->in_use) ||
 				     slot->zc_dma)) {
 				p1023_fault(priv, "duplicate TX completion");
 				return;
@@ -379,7 +406,8 @@ static void p1023_complete_tx(struct p1023_priv *priv, struct p1023_napi *np,
 		qidx = tag->qidx;
 		sidx = tag->sidx;
 		slot = &priv->txq[qidx].slots[sidx];
-		if (unlikely(!READ_ONCE(slot->in_use) ||
+		/* Pair with producer release when claiming this slot. */
+		if (unlikely(!smp_load_acquire(&slot->in_use) ||
 			     slot->zc_dma != addr)) {
 			p1023_fault(priv, "duplicate TX completion");
 			return;
@@ -572,7 +600,9 @@ static int p1023_poll(struct napi_struct *napi, int budget)
 		}
 		if (unlikely(p1023_drain_deferred_tx(priv)) &&
 		    READ_ONCE(priv->running) && !READ_ONCE(priv->fault))
-			schedule_delayed_work(&priv->tx_defer_work, 1);
+			schedule_delayed_work_on(
+				cpumask_last(qman_affine_cpus()),
+				&priv->tx_defer_work, 1);
 		/* Order cons and deferred updates before waking any stopped TXQ. */
 		smp_mb();
 		if (READ_ONCE(priv->running) && !READ_ONCE(priv->fault)) {
@@ -636,7 +666,8 @@ static int p1023_create_fqs(struct p1023_priv *priv)
 				wq = 1;
 			}
 		} else {
-			channel = qman_affine_channel(0);
+			channel = qman_affine_channel(
+				cpumask_first(qman_affine_cpus()));
 			if (i == RX_DEFAULT) {
 				fq_ctrl |= QM_FQCTRL_HOLDACTIVE;
 				wq = 6;
@@ -1062,13 +1093,15 @@ static void p1023_maybe_stop_txq(struct p1023_priv *priv,
 				 struct p1023_txq *q, u32 prod)
 {
 	if (unlikely(prod - q->cons_cached + TX_GSO_MAX_SEGS > TXQ_SLOTS)) {
-		q->cons_cached = READ_ONCE(q->cons);
+		/* Pair with consumer release before reusing completed slots. */
+		q->cons_cached = smp_load_acquire(&q->cons);
 		if (unlikely(prod - q->cons_cached + TX_GSO_MAX_SEGS >
 			     TXQ_SLOTS)) {
 			netif_tx_stop_queue(txq);
 			/* Order queue stop before re-checking consumer progress. */
 			smp_mb();
-			q->cons_cached = READ_ONCE(q->cons);
+			/* Pair with consumer release before reusing completed slots. */
+			q->cons_cached = smp_load_acquire(&q->cons);
 			if (prod - q->cons_cached < TXQ_WAKE_THRESH)
 				netif_tx_wake_queue(txq);
 			else
@@ -1189,6 +1222,7 @@ static netdev_features_t p1023_features_check(struct sk_buff *skb,
 
 		if (skb->encapsulation || skb_has_frag_list(skb) ||
 		    !skb_is_gso_tcp(skb) ||
+		    !skb_shinfo(skb)->gso_size ||
 		    (skb_shinfo(skb)->gso_type & SKB_GSO_TCP_ECN) ||
 		    skb_shinfo(skb)->gso_segs > TX_GSO_MAX_SEGS ||
 		    skb_network_offset(skb) > 255 ||
@@ -1266,9 +1300,8 @@ static netdev_tx_t p1023_xmit_tso(struct sk_buff *skb, struct net_device *ndev,
 	struct p1023_priv *priv = netdev_priv(ndev);
 	struct tso_t tso;
 	unsigned int hdr_len = tso_start(skb, &tso);
-	unsigned int total_len = skb->len - hdr_len;
 	unsigned int mss = skb_shinfo(skb)->gso_size;
-	unsigned int nr_segs = DIV_ROUND_UP(total_len, mss);
+	unsigned int total_len, nr_segs;
 	u8 l3_off = skb_network_offset(skb);
 	u8 l4_off = skb_transport_offset(skb);
 	__be16 l3r = tso.ipv6 ? cpu_to_be16(0x4000) : cpu_to_be16(0x8000);
@@ -1280,6 +1313,13 @@ static netdev_tx_t p1023_xmit_tso(struct sk_buff *skb, struct net_device *ndev,
 	unsigned long flags;
 	unsigned int seg;
 
+	if (unlikely(!mss || skb->len <= hdr_len)) {
+		atomic_inc(&priv->tx_dropped);
+		dev_kfree_skb_any(skb);
+		return NETDEV_TX_OK;
+	}
+	total_len = skb->len - hdr_len;
+	nr_segs = DIV_ROUND_UP(total_len, mss);
 	if (unlikely(!nr_segs || nr_segs > TX_GSO_MAX_SEGS)) {
 		atomic_inc(&priv->tx_dropped);
 		dev_kfree_skb_any(skb);
@@ -1305,7 +1345,8 @@ static netdev_tx_t p1023_xmit_tso(struct sk_buff *skb, struct net_device *ndev,
 			netif_tx_stop_queue(txq);
 			/* Order queue stop before re-checking consumer progress. */
 			smp_mb();
-			q->cons_cached = READ_ONCE(q->cons);
+			/* Pair with consumer release before reusing completed slots. */
+			q->cons_cached = smp_load_acquire(&q->cons);
 			if (prod - q->cons_cached + nr_segs <= TXQ_SLOTS) {
 				netif_tx_wake_queue(txq);
 			} else {
@@ -1346,15 +1387,16 @@ static netdev_tx_t p1023_xmit_tso(struct sk_buff *skb, struct net_device *ndev,
 			}
 
 			/*
-			 * Earlier segments are already in hardware: defer the
-			 * remaining prepared FDs non-blockingly and stop txq.
+			 * Earlier segments are already in hardware: prepare the
+			 * remaining FDs, then publish deferred state and stop
+			 * txq under defer_lock so NAPI cannot wake txq early.
 			 */
-			netif_tx_stop_queue(txq);
 			slot->fd = fd;
 			slot->skb = is_last ? skb : NULL;
 			slot->zc_dma = 0;
 			slot->len = seg_len;
-			WRITE_ONCE(slot->in_use, 1);
+			/* Publish slot metadata before deferred drain/confirm. */
+			smp_store_release(&slot->in_use, 1);
 			rem_bytes = seg_len;
 
 			for (k = seg + 1; k < nr_segs; k++) {
@@ -1374,7 +1416,8 @@ static netdev_tx_t p1023_xmit_tso(struct sk_buff *skb, struct net_device *ndev,
 				kslot->skb = klast ? skb : NULL;
 				kslot->zc_dma = 0;
 				kslot->len = klen;
-				WRITE_ONCE(kslot->in_use, 1);
+				/* Publish slot metadata before deferred drain/confirm. */
+				smp_store_release(&kslot->in_use, 1);
 				rem_bytes += klen;
 			}
 
@@ -1384,6 +1427,7 @@ static netdev_tx_t p1023_xmit_tso(struct sk_buff *skb, struct net_device *ndev,
 			WRITE_ONCE(q->deferred, true);
 			/* Publish deferred FDs before drain/confirm can run. */
 			smp_store_release(&q->prod, prod + nr_segs);
+			netif_tx_stop_queue(txq);
 			np = this_cpu_ptr(priv->pcpu);
 			np->tx_tso_deferred++;
 			np->tx_tso_skbs++;
@@ -1396,11 +1440,12 @@ static netdev_tx_t p1023_xmit_tso(struct sk_buff *skb, struct net_device *ndev,
 			} else {
 				/* Order deferred clear before cons check. */
 				smp_mb();
-				q->cons_cached = READ_ONCE(q->cons);
+				/* Pair with consumer release before reusing slots. */
+				q->cons_cached = smp_load_acquire(&q->cons);
 				if (prod + nr_segs - q->cons_cached <
 				    TXQ_WAKE_THRESH)
 					netif_tx_wake_queue(txq);
-				else
+				else if (netif_tx_queue_stopped(txq))
 					p1023_inc_ring_full(priv);
 			}
 			return NETDEV_TX_OK;
@@ -1409,7 +1454,8 @@ static netdev_tx_t p1023_xmit_tso(struct sk_buff *skb, struct net_device *ndev,
 		slot->skb = is_last ? skb : NULL;
 		slot->zc_dma = 0;
 		slot->len = seg_len;
-		WRITE_ONCE(slot->in_use, 1);
+		/* Publish slot metadata before hardware can confirm this FD. */
+		smp_store_release(&slot->in_use, 1);
 		netdev_tx_sent_queue(txq, seg_len);
 		/* Publish slot and BQL before hardware can confirm this FD. */
 		smp_store_release(&q->prod, prod + seg + 1);
@@ -1466,7 +1512,8 @@ static netdev_tx_t p1023_xmit(struct sk_buff *skb, struct net_device *ndev)
 			netif_tx_stop_queue(txq);
 			/* Order queue stop before re-checking consumer progress. */
 			smp_mb();
-			q->cons_cached = READ_ONCE(q->cons);
+			/* Pair with consumer release before reusing completed slots. */
+			q->cons_cached = smp_load_acquire(&q->cons);
 			if (prod - q->cons_cached < TXQ_SLOTS) {
 				netif_tx_wake_queue(txq);
 			} else {
@@ -1478,11 +1525,13 @@ static netdev_tx_t p1023_xmit(struct sk_buff *skb, struct net_device *ndev)
 
 	sidx = prod & TXQ_MASK;
 	slot = &q->slots[sidx];
-	if (unlikely(READ_ONCE(slot->in_use))) {
+	/* Pair with completion release before overwriting this slot. */
+	if (unlikely(smp_load_acquire(&slot->in_use))) {
 		netif_tx_stop_queue(txq);
 		/* Order queue stop before re-checking slot ownership. */
 		smp_mb();
-		if (!READ_ONCE(slot->in_use)) {
+		/* Pair with completion release before overwriting this slot. */
+		if (!smp_load_acquire(&slot->in_use)) {
 			netif_tx_wake_queue(txq);
 		} else {
 			p1023_inc_ring_full(priv);
@@ -1492,7 +1541,7 @@ static netdev_tx_t p1023_xmit(struct sk_buff *skb, struct net_device *ndev)
 
 	/* Zero-copy contiguous FD for uncloned linear SKBs with headroom. */
 	if (likely(!skb_is_nonlinear(skb) && !skb_cloned(skb) &&
-		   !skb_shared(skb))) {
+		   !skb_shared(skb) && skb_headroom(skb) >= 40)) {
 		u8 *base = PTR_ALIGN_DOWN(skb->data - 40, 32);
 		unsigned int off = skb->data - base;
 
@@ -1568,7 +1617,8 @@ static netdev_tx_t p1023_xmit(struct sk_buff *skb, struct net_device *ndev)
 	slot->zc_dma = zc ? dma : 0;
 	slot->len = len;
 	slot->zc_len = zc ? fd_off + len : 0;
-	WRITE_ONCE(slot->in_use, 1);
+	/* Publish slot metadata before hardware can confirm this FD. */
+	smp_store_release(&slot->in_use, 1);
 
 	/* Account BQL and publish slot/prod BEFORE kicking QMan hardware. */
 	netdev_tx_sent_queue(txq, len);
@@ -1751,7 +1801,9 @@ static int p1023_get_coalesce(struct net_device *ndev,
 			      struct kernel_ethtool_coalesce *kernel_coal,
 			      struct netlink_ext_ack *extack)
 {
-	struct qman_portal *rx_p = qman_get_affine_portal(0);
+	struct p1023_priv *priv = netdev_priv(ndev);
+	struct qman_portal *rx_p =
+		qman_get_affine_portal(cpumask_first(qman_affine_cpus()));
 	struct qman_portal *tx_p =
 		qman_get_affine_portal(cpumask_last(qman_affine_cpus()));
 	u32 period = 0;
@@ -1760,13 +1812,13 @@ static int p1023_get_coalesce(struct net_device *ndev,
 	if (rx_p) {
 		qman_portal_get_iperiod(rx_p, &period);
 		qman_dqrr_get_ithresh(rx_p, &thresh);
-		c->rx_coalesce_usecs = period;
+		c->rx_coalesce_usecs = p1023_itpr_to_usecs(priv, period);
 		c->rx_max_coalesced_frames = thresh;
 	}
 	if (tx_p) {
 		qman_portal_get_iperiod(tx_p, &period);
 		qman_dqrr_get_ithresh(tx_p, &thresh);
-		c->tx_coalesce_usecs = period;
+		c->tx_coalesce_usecs = p1023_itpr_to_usecs(priv, period);
 		c->tx_max_coalesced_frames = thresh;
 	}
 	return 0;
@@ -1777,17 +1829,29 @@ static int p1023_set_coalesce(struct net_device *ndev,
 			      struct kernel_ethtool_coalesce *kernel_coal,
 			      struct netlink_ext_ack *extack)
 {
-	struct qman_portal *rx_p = qman_get_affine_portal(0);
+	struct p1023_priv *priv = netdev_priv(ndev);
+	struct qman_portal *rx_p =
+		qman_get_affine_portal(cpumask_first(qman_affine_cpus()));
 	struct qman_portal *tx_p =
 		qman_get_affine_portal(cpumask_last(qman_affine_cpus()));
+	u32 rx_ticks = 0, tx_ticks = 0;
 	int ret;
 
 	/* Validate both portals before changing either one. */
-	if (c->rx_max_coalesced_frames > 15 || c->tx_max_coalesced_frames > 15 ||
-	    c->rx_coalesce_usecs > 0xfff || c->tx_coalesce_usecs > 0xfff)
+	if (c->rx_max_coalesced_frames > 15 || c->tx_max_coalesced_frames > 15)
+		return -EINVAL;
+	ret = p1023_usecs_to_itpr(priv, c->rx_coalesce_usecs, &rx_ticks);
+	if (ret)
+		return ret;
+	ret = p1023_usecs_to_itpr(priv, c->tx_coalesce_usecs, &tx_ticks);
+	if (ret)
+		return ret;
+	if (tx_p == rx_p &&
+	    (rx_ticks != tx_ticks ||
+	     c->rx_max_coalesced_frames != c->tx_max_coalesced_frames))
 		return -EINVAL;
 	if (rx_p) {
-		ret = qman_portal_set_iperiod(rx_p, c->rx_coalesce_usecs);
+		ret = qman_portal_set_iperiod(rx_p, rx_ticks);
 		if (ret)
 			return ret;
 		ret = qman_dqrr_set_ithresh(rx_p, c->rx_max_coalesced_frames);
@@ -1795,7 +1859,7 @@ static int p1023_set_coalesce(struct net_device *ndev,
 			return ret;
 	}
 	if (tx_p && tx_p != rx_p) {
-		ret = qman_portal_set_iperiod(tx_p, c->tx_coalesce_usecs);
+		ret = qman_portal_set_iperiod(tx_p, tx_ticks);
 		if (ret)
 			return ret;
 		ret = qman_dqrr_set_ithresh(tx_p, c->tx_max_coalesced_frames);
@@ -1976,7 +2040,7 @@ fail:
 static int p1023_probe(struct platform_device *pdev)
 {
 	struct device *dev = &pdev->dev;
-	struct device_node *phy_np, *mdio_np;
+	struct device_node *phy_np, *mdio_np, *soc_np;
 	struct mii_bus *mdio_bus;
 	struct resource resource;
 	u32 portal_base;
@@ -2004,6 +2068,16 @@ static int p1023_probe(struct platform_device *pdev)
 	priv = netdev_priv(ndev);
 	priv->ndev = ndev;
 	priv->dev = dev;
+	priv->qman_clk_hz = QMAN_CLK_FALLBACK_HZ;
+	soc_np = of_find_node_by_type(NULL, "soc");
+	if (soc_np) {
+		u32 bus_freq = 0;
+
+		if (!of_property_read_u32(soc_np, "bus-frequency", &bus_freq) &&
+		    bus_freq)
+			priv->qman_clk_hz = bus_freq;
+		of_node_put(soc_np);
+	}
 	INIT_DELAYED_WORK(&priv->recovery, p1023_recover);
 	INIT_DELAYED_WORK(&priv->tx_defer_work, p1023_tx_defer_work_fn);
 	for (i = 0; i < TXQ_COUNT; i++)
