@@ -5,6 +5,13 @@ of Independent Mode. It has been RAM-booted and tested on an
 AIR-CAP3702I-E-K9. Other models, including the 3602I, have not been verified.
 The existing IM backend remains the default for the current SDK/repack tools.
 
+## Current 480 / 800 MHz comparison
+
+The current driver was remeasured at both CPU clocks with the same kernel
+and root filesystem. See the [clock comparison table](CPU_CLOCK.md#current-driver-comparison-2026-11-29)
+and [all 36 individual runs](CPU_CLOCK_BENCHMARK.json). Older results below
+remain separate; the standard shim still leaves the inherited clock alone.
+
 ## Reverse halfword copies and clock handling, 2026-11-29
 
 The missing `dst%4=0, src%4=2` copy case now shares the aligned big-endian

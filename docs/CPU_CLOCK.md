@@ -70,3 +70,45 @@ continuous operation across all power and temperature conditions. Test it
 with RAM/TFTP boot before changing a persistent boot image. The standard
 shim does not downclock a CPU that was already running at 800 MHz; use a
 cold power cycle when returning to the ROMMON 480 MHz baseline.
+
+## Current driver comparison, 2026-11-29
+
+The current DPAA module (SHA-256 `2ab468de…`, source `7b4c1b03…`) was tested
+at both clocks on the same AIR-CAP3702I-E-K9, Linux 5.15.132. Both cores were
+measured independently with PMU cycles/task-clock. Kernel, modules and root
+filesystem are byte-identical: before appending the respective shim, only
+six bytes in the two CPU DT clock cells differ. The standard image is
+byte-identical to the preceding V6 RAM image.
+
+Three runs per case, 20 measured seconds after three omitted warmup seconds,
+no sendfile or simultaneous VM build. MTU 1500, 1000/Full Ethernet, USB peer
+at 5000 Mb/s. TX means AP to peer; CPU is the whole AP across both cores,
+including IRQ/softirq and warmup, rather than iperf process CPU. Column
+medians are independent.
+
+| Streams / MSS | Direction | 480 MHz Mbit/s | 800 MHz Mbit/s | Change | AP CPU 480 / 800 |
+| --- | --- | ---: | ---: | ---: | --- |
+| 1 / default | TX | 662.8 | 795.7 | +20.1% | 62.1% / 62.5% |
+| 1 / default | RX | 822.0 | 844.1 | +2.7% | 94.7% / 87.8% |
+| 4 / default | TX | 835.3 | 886.5 | +6.1% | 97.8% / 98.5% |
+| 4 / default | RX | 766.6 | 825.8 | +7.7% | 96.2% / 95.4% |
+| 1 / requested 1318 | TX | 621.3 | 762.9 | +22.8% | 59.0% / 61.1% |
+| 1 / requested 1318 | RX | 803.2 | 884.6 | +10.1% | 90.6% / 95.9% |
+
+The complete [36-run results](CPU_CLOCK_BENCHMARK.json) include commands,
+retransmits, per-core CPU and PMU measurements. These are sequential 480 MHz
+and 800 MHz series, not a randomized crossover. The single-stream RX
+samples overlap substantially; the small median change is not a precise
+clock-scaling result. In particular, the 800 MHz MSS-1318 RX runs span
+748.8–905.2 Mbit/s. Earlier V6 results remain a separate dataset.
+
+Both series ended with fault/TX pending/QMan/BMan errors at zero and empty
+FQs. Hardware RX no-buffer discards increased by 935 at 480 MHz and 914 at
+800 MHz; neither series establishes lossless line rate. At 800 MHz an
+additional encrypted 8 MiB RAM round trip with peer-advertised MSS 1318 was
+byte-identical. A second PMU check after the series still measured 800 MHz
+on both cores. Protected NOR, boot filesystem, EEPROM and SSH/tunnel
+identity hashes were unchanged. No test firmware was flashed. The full
+23.05 SDK repack was not repeated; both standalone shim builds were checked
+byte-for-byte against the shims in the tested images, and the standard
+shim also matched its pre-change build.
